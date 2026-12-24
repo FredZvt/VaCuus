@@ -1460,26 +1460,6 @@ void FVaCuusUIThread::ApplyModelUpdates()
 	FVaCuusWriteRouter::FlushPendingReverts();
 }
 
-void FVaCuusUIThread::ApplyModelUpdatesForView(uint32 ViewId)
-{
-	check(IsInUIThread());
-
-	TArray<TSharedRef<FVaCuusBoundModel>>* ViewModels = Models.Find(ViewId);
-	if (ViewModels == nullptr)
-	{
-		// A view with no model has nothing a load could read stale.
-		return;
-	}
-
-	// The same apply the DataApply phase makes, only earlier. Free for a model with nothing
-	// published since its last apply: ConsumeUpdate hands back the buffer already applied and
-	// the applier does not run. The frame's own DataApply then finds nothing new for these.
-	for (const TSharedRef<FVaCuusBoundModel>& Model : *ViewModels)
-	{
-		Model->ApplyPendingUpdate();
-	}
-}
-
 void FVaCuusUIThread::DrainCommands()
 {
 	check(IsInUIThread());
@@ -1751,15 +1731,11 @@ void FVaCuusUIThread::DrainCommands()
 
 		switch (Command->Kind)
 		{
-			// THE VIEW'S MODELS FIRST: the load evaluates every binding on the spot, ahead of this
-			// frame's DataApply, so it must see what the game wrote before it asked for the load.
 			case EVaCuusCommandKind::LoadDocumentFile:
-				ApplyModelUpdatesForView(Command->ViewId);
 				Host->LoadDocumentFromFile(Command->Payload, Command->LoadSerial);
 				break;
 
 			case EVaCuusCommandKind::LoadDocumentMemory:
-				ApplyModelUpdatesForView(Command->ViewId);
 				Host->LoadDocumentFromMemory(Command->Payload, Command->LoadSerial);
 				break;
 
