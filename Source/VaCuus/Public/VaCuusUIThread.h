@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -20,6 +20,14 @@ class IVaCuusDocumentHost;
 class UScriptStruct;
 struct FVaCuusInputEvent;
 struct FVaCuusUICommand;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+struct FVaCuusAgentQuery
+{
+	FString Request;
+	FString Response;
+	std::atomic<bool> Ready{false};
+};
+#endif
 struct FVaCuusUIQueues;
 struct FVaCuusViewStatus;
 
@@ -175,12 +183,19 @@ public:
 	/** Retires a view; the rest of the views keep running. */
 	void EnqueueRemoveView(uint32 ViewId);
 
+#if WITH_EDITOR
+	/** Game thread. Mark only the file commands enqueued by this watcher dispatch. */
+	static int32 WithLiveReloadState(TFunctionRef<int32()> Dispatch, bool bStylesOnly = false);
+	/** A stylesheet-only watcher batch can keep the live DOM without starting a document load. */
+	bool TryEnqueueStyleRefresh(uint32 ViewId, const FString& VfsPath);
+#endif
+
 	void EnqueueLoadDocumentFile(uint32 ViewId, const FString& VfsPath, uint64 LoadSerial,
 		FIntPoint ViewSize = FIntPoint::ZeroValue);
 	void EnqueueLoadDocumentFromMemory(uint32 ViewId, const FString& RmlSource, uint64 LoadSerial, FIntPoint ViewSize = FIntPoint::ZeroValue);
 	void EnqueueCloseDocument(uint32 ViewId);
 	/** DpRatio: physical pixels per `dp` for the view's context; 0 leaves the current ratio. */
-	void EnqueueResize(uint32 ViewId, FIntPoint ViewSize, float DpRatio = 0.0f);
+	void EnqueueResize(uint32 ViewId, FIntPoint ViewSize, float DpRatio = 0.0f, FIntVector4 SafeArea = FIntVector4(0));
 	void EnqueueSetVisible(uint32 ViewId, bool bVisible);
 
 	/**
@@ -208,6 +223,9 @@ public:
 	void EnqueueCallScriptFunction(uint32 ViewId, const FString& FunctionPath, TArray<FVaCuusJsValue> Args);
 
 	void EnqueueShutdown();
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	void EnqueueAgent(uint32 ViewId, TSharedRef<FVaCuusAgentQuery> Query);
+#endif
 
 	/**
 	 * Creates Model's data model on the view's Rml::Context and binds its variables to the
@@ -449,8 +467,8 @@ private:
 	/** Runs a single UI frame on the worker thread: drain commands, record every view, publish. */
 	void RunFrame();
 
-	/** Applies every queued command, in order, routing each to its view. UI thread. */
-	void DrainCommands();
+	/** Returns true if any command was consumed. UI thread. */
+	bool DrainCommands();
 
 	/**
 	 * Dispatches every queued input event into its view's context, in order.
@@ -460,11 +478,20 @@ private:
 	void DrainInput();
 
 	/**
-	 * Applies every bound model's newest published update -- copy each dirty field into the
-	 * model's UI shadow, dirty its top-level name -- and echoes the applied generation back.
-	 * UI thread; the frame's DataApply phase.
+	 * UI thread, DataApply. Consume any newer publications, then deliver changes for
+	 * each view as a batch, including those applied during document loads.
 	 */
 	void ApplyModelUpdates();
+
+	/**
+	 * Applies one view's models' newest published updates, ahead of that view's document load.
+	 * UI thread; from DrainCommands, immediately before a load command runs.
+	 *
+	 * RmlUi evaluates bindings inside the load (Context.cpp:309-315), before DataApply.
+	 * Each channel supplies the latest publication at consumption time. The request
+	 * carries no snapshot, and DataApply still owns the change notification.
+	 */
+	void ApplyModelUpdatesForView(uint32 ViewId);
 
 	/** AddView/RemoveView handlers, split out because both are more than a line. */
 	void AddView(FVaCuusUICommand& Command);
@@ -555,6 +582,11 @@ private:
 
 	/** Answers every pending query against the tree this frame just laid out, then empties the list. */
 	void AnswerBoundsQueries(bool bShuttingDown);
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	TArray<TPair<uint32, TSharedRef<FVaCuusAgentQuery>>> AgentRequests;
+	void RecordAgentModel(uint32 ViewId, const FVaCuusBoundModel& Model);
+	void AnswerAgent(uint32 ViewId, FVaCuusAgentQuery& Query);
+#endif
 
 	/** Game thread -> UI thread transport; allocated in the constructor, never null. */
 	TUniquePtr<FVaCuusUIQueues> Queues;

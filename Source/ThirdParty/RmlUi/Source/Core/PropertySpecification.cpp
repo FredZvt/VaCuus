@@ -4,8 +4,10 @@
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/PropertyDefinition.h"
 #include "../../Include/RmlUi/Core/PropertyDictionary.h"
+#include "../../Include/RmlUi/Core/StringUtilities.h"
 #include "IdNameMap.h"
 #include "PropertyShorthandDefinition.h"
+#include "Layout/GridFormattingContext.h"
 #include <algorithm>
 #include <limits.h>
 #include <stdint.h>
@@ -262,8 +264,11 @@ bool PropertySpecification::ParsePropertyDeclaration(PropertyDictionary& diction
 	if (!property_definition)
 		return false;
 
+	// A grid template is a sequence of quoted rows. The normal single-value
+	// path rejects a second quoted string and discards the quotation marks.
+	const bool preserve_rows = property_id == PropertyId::GridTemplateAreas;
 	StringList property_values;
-	switch (ParsePropertyValues(property_values, property_value, SplitOption::None))
+	switch (ParsePropertyValues(property_values, property_value, preserve_rows ? SplitOption::Whitespace : SplitOption::None))
 	{
 	case ParsePropertyResult::Success: break;
 	case ParsePropertyResult::ContainsVariable:
@@ -279,7 +284,8 @@ bool PropertySpecification::ParsePropertyDeclaration(PropertyDictionary& diction
 	RMLUI_ASSERT(!property_values.empty());
 
 	Property new_property;
-	if (!property_definition->ParseValue(new_property, property_values[0]))
+	const String& input = preserve_rows ? property_value : property_values[0];
+	if (!property_definition->ParseValue(new_property, input))
 		return false;
 
 	dictionary.SetProperty(property_id, new_property);
@@ -311,6 +317,64 @@ bool PropertySpecification::ParseShorthandDeclaration(PropertyDictionary& dictio
 	}
 	}
 	RMLUI_ASSERT(!property_values.empty());
+
+	if (shorthand_definition->type == ShorthandType::GridPlacement || shorthand_definition->type == ShorthandType::GridTemplate)
+	{
+		// Commit atomically so a malformed final track cannot partially replace a previous template.
+		StringList values;
+		const auto& items = shorthand_definition->items;
+		if (!PropertyParserGrid::ExpandShorthand(shorthand_id, property_value, values) || values.size() != items.size())
+			return false;
+		Vector<Property> parsed(items.size());
+		for (size_t i = 0; i < items.size(); ++i)
+			if (!items[i].property_definition->ParseValue(parsed[i], values[i]))
+				return false;
+		for (size_t i = 0; i < items.size(); ++i)
+			dictionary.SetProperty(items[i].property_id, parsed[i]);
+		return true;
+	}
+
+	// Solid is the native RCSS stroke. Parse the two optional longhands in
+	// either order before committing so an unsupported style cannot leave a
+	// width behind. RecursiveRepeat also sends each full border here.
+	// Decorator specifications allocate IDs independently of the stylesheet.
+	// Match the registered edge names and shape before treating items as a
+	// pair of width and color properties.
+	const auto is_border_edge = [&] {
+		if (shorthand_definition->type != ShorthandType::FallThrough || shorthand_definition->items.size() != 2)
+			return false;
+		const String& name = shorthand_map->GetName(shorthand_id);
+		return name == "border-top" || name == "border-right" || name == "border-bottom" || name == "border-left";
+	};
+	if (is_border_edge())
+	{
+		const auto& items = shorthand_definition->items;
+		Property width, color;
+		bool has_width = false, has_color = false, solid = false;
+		for (const String& token : property_values)
+		{
+			const String keyword = StringUtilities::ToLower(token);
+			if (!solid && keyword == "solid")
+				solid = true;
+			else if (property_values.size() == 1 && keyword == "none")
+				has_width = items[0].property_definition->ParseValue(width, "0px");
+			else if (!has_width && items[0].property_definition->ParseValue(width, token))
+				has_width = true;
+			else if (!has_color && items[1].property_definition->ParseValue(color, token))
+				has_color = true;
+			else
+				return false;
+		}
+		// An explicit CSS stroke without a width takes the medium width.
+		// A bare RCSS color still leaves an existing width untouched.
+		if (!has_width && solid)
+			has_width = items[0].property_definition->ParseValue(width, "3px");
+		if (has_width)
+			dictionary.SetProperty(items[0].property_id, width);
+		if (has_color)
+			dictionary.SetProperty(items[1].property_id, color);
+		return has_width || has_color;
+	}
 
 	// Handle the special behavior of the flex shorthand first, otherwise it acts like 'FallThrough'.
 	if (shorthand_definition->type == ShorthandType::Flex && !property_values.empty())

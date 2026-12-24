@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -10,6 +10,7 @@ namespace Rml
 {
 class Element;
 class ElementFormControl;
+class ElementText;
 }	 // namespace Rml
 
 /*
@@ -31,6 +32,7 @@ class ElementFormControl;
  * come home. UI thread, like every RmlUi call.
  */
 VACUUSRML_API Rml::ElementFormControl* VaCuusCastFormControl(Rml::Element& Element);
+VACUUSRML_API Rml::ElementText* VaCuusCastText(Rml::Element& Element);
 
 /**
  * This element's selection as RmlUi CHARACTER offsets, or false if it has none.

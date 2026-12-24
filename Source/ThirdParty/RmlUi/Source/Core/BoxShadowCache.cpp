@@ -51,7 +51,8 @@ static SharedPtr<BoxShadowRenderable> GetOrCreateBoxShadow(RenderManager& render
 	WeakPtr<BoxShadowRenderable>& inserted_weak_data_pointer = iterator_inserted.first->second;
 
 	auto shadow_handle = MakeShared<BoxShadowRenderable>(inserted_key);
-	GeometryBoxShadow::GenerateTexture(shadow_handle->texture, shadow_handle->background_border_geometry, render_manager, inserted_key);
+	GeometryBoxShadow::GenerateTexture(shadow_handle->texture, shadow_handle->background_border_geometry,
+		shadow_handle->background_shader, render_manager, inserted_key);
 
 	Mesh mesh;
 	const byte alpha = byte(info.opacity * 255.f);
@@ -91,6 +92,7 @@ SharedPtr<BoxShadowRenderable> BoxShadowCache::GetHandle(Element* element, const
 	};
 	const CornerSizes border_radius = computed.border_radius();
 	BoxShadowGeometryInfo geom_info = GeometryBoxShadow::Resolve(element, border_radius, background_color, border_colors, computed.opacity());
+	geom_info.owner = render_manager;
 	return GetOrCreateBoxShadow(*render_manager, geom_info);
 }
 

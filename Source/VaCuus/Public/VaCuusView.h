@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -19,6 +19,7 @@ class ITextInputMethodContext;
 class ITextInputMethodSystem;
 class UScriptStruct;
 class UVaCuusSubsystem;
+class UVaCuusInputProfile;
 struct FVaCuusElementBoundsQuery;
 struct FVaCuusInputEvent;
 struct FVaCuusViewStatus;
@@ -152,7 +153,9 @@ public:
 	/**
 	 * Loads a document through the RmlUi file interface (paths resolve against the
 	 * ordered DevUI roots -- see VaCuusContentPaths.h). Asynchronous: OnLoadCompleted
-	 * reports the outcome.
+	 * reports the outcome. Publishes pending model fields before queuing the load.
+	 * Each model supplies its latest publication when the UI thread handles the request,
+	 * so two queued loads can see the same newer values.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "VaCuus")
 	void LoadDocument(const FString& VfsPath);
@@ -198,11 +201,13 @@ public:
 	 * VaCuusRender is one), while "fan out over every view but skip the caches" is only ever
 	 * half of the thing the caller meant.
 	 *
+	 * A full reload publishes pending models like LoadDocument. An editor stylesheet-only
+	 * refresh keeps the current document and leaves publication to the normal pulse.
 	 * Returns false when there is nothing to reload (invalid view, or no file document).
 	 */
 	bool ReloadDocument();
 
-	/** Same, from RML source text. */
+	/** Loads RML source text with the same model publication rules as LoadDocument. */
 	UFUNCTION(BlueprintCallable, Category = "VaCuus")
 	void LoadDocumentFromMemory(const FString& RmlSource);
 
@@ -295,7 +300,7 @@ public:
 	 * DpRatio 0 means "no opinion": the view keeps the ratio it has (1 until told otherwise),
 	 * which is what a world panel wants -- its DrawSize is its pixel size, with no DPI curve.
 	 */
-	void Resize(FIntPoint ViewSize, float DpRatio = 0.0f);
+	void Resize(FIntPoint ViewSize, float DpRatio = 0.0f, FIntVector4 SafeArea = FIntVector4(0));
 
 	//~ ------------------------------------------------------------------ Data binding (M3a)
 	//~
@@ -371,9 +376,9 @@ public:
 	bool BindModel(const FString& ModelName, const UScriptStruct* Type);
 
 	/**
-	 * Reads Data through ModelName's layout, marks whatever changed since the last call, and
-	 * leaves it for the next UVaCuusSubsystem::Tick to publish. Cheap and allocation-free in
-	 * the steady state; call it every frame.
+	 * Samples Data through ModelName's layout and marks fields that changed since the last call.
+	 * The next subsystem pulse or document load publishes the outstanding fields.
+	 * Cheap and allocation-free in the steady state. Safe to call every frame.
 	 *
 	 * THE TYPE IS A PARAMETER, AND IT IS NOT CEREMONY. An untyped (FName, const void*) makes
 	 * "wrong type" and "wrong size" undiagnosable: both read whatever happens to sit at the
@@ -405,6 +410,9 @@ public:
 
 	/** True while a model of that name is bound to this view. Game thread. */
 	bool HasModel(FName ModelName) const;
+
+	/** Bind on first use. Reject a different struct or document spelling on subsequent writes. */
+	bool BindOrUpdateModel(const FString& ModelName, const UScriptStruct* Type, const void* Data);
 
 	/**
 	 * The recompile refusal's per-view walk (VaCuus-akj.16, spec M6 2(j)), called from
@@ -475,14 +483,9 @@ public:
 	void QueryElementBounds(const TSharedRef<FVaCuusElementBoundsQuery>& Query);
 
 	/**
-	 * Publishes every bound model's outstanding fields to the UI thread. Once per frame, from
-	 * UVaCuusSubsystem::Tick.
-	 *
-	 * SEPARATE FROM UpdateModel(), AND DRIVEN FROM THE SUBSYSTEM, for two reasons. It
-	 * coalesces: several UpdateModel calls in one frame -- several actors each updating their
-	 * own field -- become one publish and one triple-buffer swap rather than N. And it lands
-	 * inside the existing GameTick perf scope (VaCuusSubsystem.cpp), where spec 9's
-	 * game-thread budget is measured; from an actor tick it would be outside every scope.
+	 * Publishes each model's outstanding fields before a subsystem pulse or document load.
+	 * Calls to UpdateModel between publications coalesce. A load queues a command without
+	 * pinning a copy of the values, so a newer publication can supersede an earlier one.
 	 */
 	void PublishModelUpdates();
 
@@ -519,6 +522,9 @@ public:
 	 */
 	void SendInput(const FVaCuusInputEvent& Event);
 
+	/** Game thread. A change also wakes an idle document on the next pulse. */
+	void RequestAccessibleSnapshot(bool bRequested);
+
 	uint32 GetViewId() const { return ViewId; }
 
 	/**
@@ -545,6 +551,9 @@ public:
 	 * FVaCuusViewStatus::FramesRecorded for why a waiter wants the recording count.
 	 */
 	uint64 GetFramesRecorded() const;
+
+	/** UI ticks skipped by vacuus.StaticSleep. No layout, snapshot walk or record ran on these ticks. */
+	uint64 GetFramesSlept() const;
 
 	/**
 	 * Frames this view has PUBLISHED to the render thread, i.e. those the idle short-circuit
@@ -712,6 +721,11 @@ public:
 	//~ End UObject
 
 private:
+	friend class UVaCuusInputProfile;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UVaCuusInputProfile> InputProfile;
+
 	/** Copies the newest published snapshot into CachedSnapshot, if there is a newer one. */
 	void RefreshSnapshot();
 
@@ -821,6 +835,7 @@ private:
 	uint64 LastBroadcastLoadSerial = 0;
 
 	/** Last size pushed to the UI thread; resize commands are only sent on change. */
+	FIntVector4 LastSafeArea = FIntVector4(0);
 	FIntPoint LastViewSize = FIntPoint::ZeroValue;
 
 	/** The last dp ratio sent; 0 until a caller with an opinion sends one. Game thread. */

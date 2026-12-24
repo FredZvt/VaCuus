@@ -48,33 +48,17 @@ OUT = ROOT / "docs/buyer/rcss-matrix.md"
 ANNOTATIONS = {
     "decorator": "Renders through the recorder; `shader(...)` values resolve builtin names "
     "then registered UMaterial style keys (see the decorators section below).",
-    "filter": "v1 compiles `blur` only; the other nine types are refused (one Warning per type, "
-    "effect dropped per element -- VaCuusRecordingRenderInterface.cpp:866-907). Per-element "
-    "filter blur is not a shipped v1 surface (arch spec 5, M5 amendment): the verified blur "
-    "consumer is backdrop-filter.",
-    "backdrop-filter": "`backdrop-filter: blur(...)` is the shipped glass path -- distilled at record "
-    "time and re-blurred every engine frame at composite time (arch spec 5, M5 amendment). "
-    "The glass fades with the element's opacity, so a panel fading in takes its blur with it; "
-    "at opacity 0 there is no glass (RmlUi patch #22). "
-    "Non-blur backdrop filters are refused like element filters.",
-    "box-shadow": "DOES NOT RENDER in v1 -- the shadow needs the current layer captured to a "
-    "texture (GeometryBoxShadow.cpp:241 -> RenderInterface::SaveLayerAsTexture) and the replayer "
-    "has no layer render targets. It is REFUSED, once per view, with a Warning naming the property "
-    "and the substitute; the element then renders its normal background and border with the shadow "
-    "dropped (bead VaCuus-u0q; VaCuus patch #3 to the vendored RmlUi is what makes the failure "
-    "harmless -- before it the element rendered as an opaque WHITE rectangle and republished every "
-    "frame). The refusal also discards what RmlUi drew into the layer for the capture -- before "
-    "that, the shadow flashed in the view's top-left corner once per new shadow value. Substitute: `decorator: ninepatch(...)` with a pre-blurred shadow image, or "
-    "`font-effect: glow` for text. Also NOT animatable even where it renders: RmlUi refuses the key "
-    "at animation start with a Warning (ElementAnimation.cpp:640-648); `vacuus lint` flags it at "
-    "authoring time (Web/packages/cli/lib/lint.mjs:68-99).",
-    "mask-image": "PARSES BUT DOES NOT MASK in v1 -- masking needs the mask layer captured as a "
-    "filter (ElementEffects.cpp:331 -> RenderInterface::SaveLayerAsMaskImage) and the replayer has "
-    "no layer render targets. It is REFUSED, once per view, with a Warning (bead VaCuus-iuv). The "
-    "element renders UNMASKED, and the mask artwork RmlUi drew for the capture is discarded with the "
-    "refusal -- before that, it was drawn over the element. "
-    "Substitute: bake the alpha into the image asset and use `decorator: image`/`ninepatch`, or "
-    "clip with `overflow: hidden` plus `border-radius`.",
+    "filter": "Use `blur(4px)` or `material(key)` on the element and its contents. "
+    "See [layers](layers.md).",
+    "backdrop-filter": "Use `blur(4px)` or `material(key)` on the live scene behind a Slate "
+    "panel. See [native materials](native-materials.md).",
+    "box-shadow": "Outer and inset shadows render into a cached texture with the background "
+    "and border. Use static values. RmlUi refuses shadow transitions and keyframes "
+    "(ElementAnimation.cpp:673-683). See [layers](layers.md).",
+    "mask-image": "The alpha channel of a decorator masks the element and its children. "
+    "Nested masks multiply coverage. See [layers](layers.md).",
+    "font-rendering": "Complex scripts are shaped automatically. Use shaped for OpenType on "
+    "Latin runs or msdf for a scalable atlas. See [typography](typography.md) for fallbacks.",
     "font-effect": "Glyph generation for effects (glow/outline) is the measured spike class -- "
     "~4.2 ms on the reference HUD's FIRST Record, UI thread, before first publish "
     "(perf-guide.md, Exp-GLYPH-WARMUP). Budget it at load, not per frame.",
@@ -90,24 +74,25 @@ ANNOTATIONS = {
     "nav-left": "See nav-up.",
     "nav-right": "See nav-up.",
     "nav": "Shorthand for the nav-* family; the non-inheritance note on nav-up applies.",
-    "transition": "THERE IS NO `ease` FAMILY. The complete tween table is eleven families -- "
-    "back bounce circular cubic elastic exponential linear quadratic quartic quintic sine -- "
-    "each with -in/-out/-in-out (PropertyParserAnimation.cpp:27-77). `ease-in-out` is not in it, "
-    "and an unrecognized token drops the WHOLE declaration with one generic \"Syntax error parsing "
-    "property declaration\" (:240 misses the map, :267 fails the duration sscanf, :301-315 returns "
-    "false). Use `cubic-in-out` for CSS's `ease-in-out`. Keywords must be LOWERCASE here: "
-    "`transition` does not lowercase its token (:240) while `animation` does (:133). gotchas.md #3. "
-    "Timing tokens MAY come from `var()`, but only because the vendored tree is patched for it "
-    "(VENDORED_TAG.txt patch #4, bead VaCuus-6gj): upstream reads this property before computed "
-    "values exist (ElementStyle.cpp:416) and drops the whole declaration with no diagnostic at all. "
-    "gotchas.md #3b.",
-    "animation": "Same tween table as `transition` (PropertyParserAnimation.cpp:27-77), but this "
-    "parser LOWERCASES each token before the lookup (:133), so `Cubic-Out` works here and silently "
-    "kills a `transition`. Keyframe values may contain `var()` (Element.cpp:2784-2798), and so may "
-    "this property's own value -- it is read through ComputedValues::animation(), which resolves "
-    "variables (ComputedValues.cpp:8-16), so unlike `transition` it never needed a patch.",
-    "display": "No CSS Grid in RmlUi (flex-first is the market bar, arch spec 1); the keyword "
-    "list here is exhaustive.",
+    "transition": "Use positive durations in `s` or `ms`, including `calc()` and `var()`. "
+    "Accepts `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out` and RCSS tweens. "
+    "See [timing and interpolation](layout.md#transforms-and-transitions).",
+    "animation": "Uses the same timing and tween keywords as `transition`. "
+    "Keyframe values can include custom properties and calculated lengths.",
+    "transform": "Use `calc()` with lengths and percentages in X/Y translations, "
+    "angles in rotations or unitless numbers in scale functions. "
+    "See [examples](layout.md#transforms-and-transitions).",
+    "opacity": "Accepts a unitless number or a unitless `calc()` expression.",
+    "border": "Optional `solid` and width/color in either order. `none` clears the width. [Scope and examples](rendering-2.md).",
+    "border-radius": "Percentages and mixed `calc()` use the shorter border-box side. [Analytic edges](rendering-2.md).",
+    "place-content": "Flex content distribution on the cross axis followed by the main axis. One value sets both.",
+    "display": "For `grid` and `inline-grid`, see [Grid and calc()](layout.md).",
+    "grid-template-columns": "Accepts lengths, percentages, `auto`, `min-content`, `max-content`, `fr`, `repeat()`, `minmax()` and `calc()`. See [track syntax](layout.md).",
+    "grid-template-areas": "Each quoted row has the same number of cells. Names must fill rectangles. See [named regions](layout.md#named-regions).",
+    "grid-area": "Use one area name or row start / column start / row end / column end.",
+    "grid-template": "Rows / columns or quoted named regions with optional row sizes.",
+    "grid": "Accepts the `grid-template` forms and `auto-flow` on either side of the slash. Resets implicit tracks and flow.",
+    "grid-column": "Use `2`, `span 2` or `2 / span 2`. The same syntax applies to `grid-row`.",
     "drag": "Only `drag-drop` and `clone` send dragover/dragout/dragdrop/dragmove -- plain `drag` "
     "sends dragstart/drag/dragend and nothing else (Context.cpp:767 sets drag_verbose for exactly "
     "those two), and `block` stops an ancestor from becoming the drag source. `clone` ships a "
@@ -190,7 +175,9 @@ def main():
     decorators += [(name, f"SVGPlugin.cpp:{line}") for name, line in parse_instancers(svg_plugin.read_text(), "Decorator")]
     material_box = ROOT / "Source/VaCuus/Private/VaCuusMaterialBoxDecorator.cpp"
     decorators += [(name, f"VaCuusMaterialBoxDecorator.cpp:{line}") for name, line in parse_instancers(material_box.read_text(), "Decorator")]
-    filters = parse_instancers(factory, "Filter")
+    filters = [(name, f"Factory.cpp:{line}") for name, line in parse_instancers(factory, "Filter")]
+    engine = ROOT / "Source/VaCuus/Private/VaCuusEngine.cpp"
+    filters += [(name, f"VaCuusEngine.cpp:{line}") for name, line in parse_instancers(engine.read_text(), "Filter")]
     font_effects = parse_instancers(factory, "FontEffect")
     fstart, fend = func_lines(spec, "void StyleSheetSpecification::RegisterDefaultProperties()")
 
@@ -212,6 +199,9 @@ def main():
     w.append("those keywords; `length`, `length_percent`, `number`, `color`, `string` etc.")
     w.append("are the RCSS value parsers registered in RegisterDefaultParsers (same file).")
     w.append("A property with multiple parsers accepts any of them, tried in order.")
+    w.append("")
+    w.append('Load `.css` and `.rcss` with `<link rel="stylesheet" href="theme.css"/>`.')
+    w.append("Both file types use this parser. [See CSS compatibility and rounded shapes](rendering-2.md).")
     w.append("")
     w.append(f"## Properties ({len(props)})")
     w.append("")
@@ -280,52 +270,33 @@ def main():
     w.append("and once its bands shrink past about two pixels it fades to the period's mean")
     w.append("colour rather than aliasing (VaCuusGradient.usf).")
     w.append("")
-    # Restored into the GENERATOR on 2026-08-06 (bead VaCuus-6gj): commit 00497b7 wrote
-    # these two paragraphs into docs/buyer/rcss-matrix.md by hand, and the next
-    # regeneration -- this one -- silently reverted them, which is the failure mode this
-    # whole script exists to prevent. Edit here, never the markdown.
-    w.append("This covers the gradient FILL only. Element outlines -- notably `border-radius`")
-    w.append("arcs -- are tessellated geometry, and geometry is antialiased by a separate,")
-    w.append("OPT-IN knob: `vacuus.ViewSampleCount` (1 by default, 2/4/8) multisamples the")
-    w.append("per-view render target. Off, a curve's outline is a hard staircase -- a")
-    w.append("206x206 `border-radius` disc measures exactly **0** partially covered pixels,")
-    w.append("because a single-sampled rasterizer produces a step function; at 4x it measures")
-    w.append("432, and text, axis-aligned edges and gradient fills come back byte-identical.")
-    w.append("The knob costs one extra multisampled target per view (`N x 7.91 MiB` at 1080p,")
-    w.append("on top of the RT it resolves into), which is why it is off: see")
-    w.append("`perf-guide.md`'s cost table and `docs/research/proofs/3tg-view-msaa`.")
-    w.append("")
-    w.append("`border-radius` takes a LENGTH ONLY, not a percentage -- all four longhands")
-    w.append("register the `\"length\"` parser and nothing else")
-    w.append("(StyleSheetSpecification.cpp:300-303), so `border-radius: 50%` does not parse")
-    w.append("and the corner stays square. Spell a circle as half its own side")
-    w.append("(`width: 64px; border-radius: 32px`).")
+    w.append("A rounded background with a uniform border draws as a single quad with")
+    w.append("analytic coverage at one sample in Unreal and Preview. A square with")
+    w.append("`border-radius: 50%` draws a disk. A wider box draws a capsule.")
+    w.append("Mixed border widths or colors retain the mesh path. For those shapes and")
+    w.append("other polygon edges, Unreal also offers `vacuus.ViewSampleCount`.")
+    w.append("See [rounded shapes](rendering-2.md) and [MSAA costs](perf-guide.md).")
     w.append("")
     w.append("| Decorator | Registration |")
     w.append("|---|---|")
     for name, line in decorators:
         w.append(f"| `{name}` | {line} |")
     w.append("")
-    w.append(f"## Filters ({len(filters)} registered names) -- blur-only in v1")
+    w.append(f"## Filters ({len(filters)} registered names)")
     w.append("")
-    w.append("RmlUi registers ten filter instancers; the VaCuus recorder compiles exactly")
-    w.append("ONE -- `blur`. Every other type is refused with one Warning per type and the")
-    w.append("effect dropped per element (VaCuusRecordingRenderInterface.cpp:866-907;")
-    w.append("returning handle 0 is RmlUi's own safe-refusal contract, and RmlUi then warns")
-    w.append("per element, ElementEffects.cpp:163-167). The shipped, verified blur consumer")
-    w.append("is `backdrop-filter` (glass); per-element `filter:` blur is a v1.x item (arch")
-    w.append("spec 5, M5 amendment).")
+    w.append("The renderer supports `blur` and [`material`](native-materials.md). Use `filter` for element contents and")
+    w.append("`backdrop-filter` for the live scene behind the panel. A box shadow's")
+    w.append("blur radius is twice its Gaussian sigma. For `blur()` the length is sigma.")
     w.append("")
-    w.append("`box-shadow`'s blur never reaches this table at all: the shadow is refused a")
-    w.append("step earlier, at the layer capture it is built on (see the `box-shadow` row")
-    w.append("above and `Layer capture` below), so its CompileFilter(\"blur\") call is never")
-    w.append("made.")
-    w.append("")
-    w.append("| Filter | Factory.cpp line | v1 status |")
+    w.append("| Filter | Registration | Status |")
     w.append("|---|---|---|")
+    supported = {
+        "blur": "element, shadow and backdrop blur",
+        "material": "registered UI material on a group or scene backdrop",
+    }
     for name, line in filters:
-        status = "compiled; shipped consumer is `backdrop-filter` (glass)" if name == "blur" else "refused (one Warning per type; effect dropped per element)"
-        w.append(f"| `{name}` | :{line} | {status} |")
+        status = supported.get(name, "skipped with a warning")
+        w.append(f"| `{name}` | {line} | {status} |")
     w.append("")
     w.append(f"## Font effects ({len(font_effects)} registered names)")
     w.append("")
@@ -339,31 +310,15 @@ def main():
     for name, line in font_effects:
         w.append(f"| `{name}` | :{line} |")
     w.append("")
-    w.append("## Layer capture -- the two properties v1 refuses outright")
+    w.append("## Layer capture")
     w.append("")
-    w.append("Rml::RenderInterface has 21 virtuals and the VaCuus recorder now overrides all")
-    w.append("21, but two of them are REFUSALS rather than recordings -- `SaveLayerAsTexture`")
-    w.append("and `SaveLayerAsMaskImage` (RenderInterface.h:112-116). Both mean \"hand me the")
-    w.append("current layer back\", and this renderer has no layer to hand back: PushLayer,")
-    w.append("CompositeLayers and PopLayer are recorded and then skipped at replay, so every")
-    w.append("draw between a push and a pop lands directly in the base render target -- except")
-    w.append("the draws RmlUi made only to be captured, which each refusal discards. Glass")
-    w.append("(`backdrop-filter`) does not need them -- it is distilled from the buffer and")
-    w.append("composited per engine frame -- which is why it ships and these do not.")
-    w.append("")
-    w.append("Each is refused with **one Warning per view**, latched, naming the property and")
-    w.append("its substitute. A document with two hundred shadowed elements logs one line.")
-    w.append("")
-    w.append("| Property | Reaches | v1 behaviour |")
+    w.append("| Property | RmlUi call | Result |")
     w.append("|---|---|---|")
-    w.append("| `box-shadow` | `SaveLayerAsTexture` | Shadow dropped; the element renders its "
-             "**normal background and border**. No per-frame cost. |")
-    w.append("| `mask-image` | `SaveLayerAsMaskImage` | Element renders **unmasked**; the "
-             "mask artwork is not drawn. |")
+    w.append("| `box-shadow` | `SaveLayerAsTexture` | Cache the background, border and shadows together. |")
+    w.append("| `mask-image` | `SaveLayerAsMaskImage` | Apply decorator alpha to a subtree at composition. |")
     w.append("")
-    w.append("Both are pinned by automation: `VaCuus.Render.LayerCapture.Refused`,")
-    w.append("`VaCuus.Render.LayerCapture.RestyleChurn` and")
-    w.append("`VaCuus.Render.LayerCapture.RefusedDrawsDiscarded`.")
+    w.append("See [layer examples and limits](layers.md) and the render test")
+    w.append("`VaCuus.Render.LayerCapture.ShadowsAndMasks`.")
     w.append("")
     w.append("## At-rules")
     w.append("")
@@ -409,8 +364,7 @@ def main():
     w.append("")
     w.append("## Custom properties and `var()` -- the only theming layer")
     w.append("")
-    w.append("Fully implemented in this vendored tree, and worth knowing because **there is no")
-    w.append("`calc()`** (see below): `var()` is the whole of RCSS's computed-value story.")
+    w.append("Custom properties work in [grid tracks, transforms and calculated timing values](layout.md).")
     w.append("")
     w.append("```css")
     w.append("body { --accent: #38BDF8; --pad: 12px; }")
@@ -433,15 +387,8 @@ def main():
     w.append("  one write, not a stylesheet swap.")
     w.append("- **Works inside `@keyframes`**: keyframe properties are resolved through the same")
     w.append("  substitution path (Element.cpp:2784-2798).")
-    w.append("- **Works in `transition` and `animation` timing** -- `transition` only because the")
-    w.append("  vendored tree is patched for it. Resolution happens at COMPUTE time, and those two")
-    w.append("  are the only properties read before that: upstream's `transition` read")
-    w.append("  (ElementStyle.cpp:416) saw the unresolved string and dropped the entire declaration")
-    w.append("  with no warning, no error and no log line, so a theme that put its durations in")
-    w.append("  custom properties -- the obvious thing to do, and what this section recommends --")
-    w.append("  simply never animated. `animation` was never affected (ComputedValues.cpp:8-16).")
-    w.append("  VENDORED_TAG.txt patch #4, bead VaCuus-6gj, pinned by")
-    w.append("  VaCuus.Core.Style.TransitionVariable; gotchas.md #3b.")
+    w.append("- Use a time token for `transition` and `animation`, e.g. `--duration: 120ms`.")
+    w.append("  The [timing guide](layout.md#transforms-and-transitions) shows arithmetic on these tokens.")
     w.append("")
     w.append("Unknown variable with no fallback is an Error and the declaration is dropped, so")
     w.append("`LogVaCuus: Error: [Rml] Invalid substitution, variable '--x' not defined` is the")
@@ -449,13 +396,8 @@ def main():
     w.append("")
     w.append("## What is NOT here")
     w.append("")
-    w.append("No CSS Grid (flex-first; arch spec 1 non-goals). **No `calc()`** -- there is no")
-    w.append("such parser anywhere in the vendored Core, so lengths cannot be computed and")
-    w.append("`var()` above is the only indirection RCSS offers. No UA stylesheet -- link")
-    w.append("`vacuus-base.rcss` first (gotchas.md #1). `transform: scale()` on a root is the")
-    w.append("usual substitute for the missing `calc()`, and it DOES now clip correctly -- that")
-    w.append("cost every scroll container in the document until the clip-mask stencil pass")
-    w.append("landed, so check gotchas.md #8a for what it costs in memory before adopting it.")
+    w.append("There is no UA stylesheet. Link `vacuus-base.rcss` first (gotchas.md #1).")
+    w.append("See [Grid and calc()](layout.md) for the available layout syntax and limits.")
     w.append("Selector support, `data-*` binding attributes and element tags are")
     w.append("RmlUi-documented surface, not RCSS properties, and are out of this matrix's scope.")
     w.append("")

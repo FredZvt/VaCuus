@@ -1,5 +1,6 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
+using System.Linq;
 using UnrealBuildTool;
 
 // ============================================================================================
@@ -95,6 +96,7 @@ public class VaCuusRender : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Engine",
+			"MediaAssets",
 
 			// Public: VaCuusReplayRenderer.h exposes FTextureRHIRef/FBufferRHIRef.
 			"RHI",
@@ -156,7 +158,28 @@ public class VaCuusRender : ModuleRules
 			"InputCore"
 		});
 
+		// Only the standalone showcase target boots Expedition in Shipping.
+		bool bShowcase = Target.Configuration == UnrealTargetConfiguration.Shipping &&
+			Target.ProjectDefinitions.Contains("VACUUS_EXPEDITION_DEMO=1");
+		PrivateDefinitions.Add("VACUUS_EXPEDITION_BOOT=" + (bShowcase ? "1" : "0"));
+		if (bShowcase && Target.Platform.ToString() == "Wasm")
+		{
+			PrivateDependencyModuleNames.Add("WasmPage");
+		}
+		if (Target.Configuration != UnrealTargetConfiguration.Shipping || bShowcase)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "MeshDescription", "StaticMeshDescription" });
+			// Only the desktop demo consumes this silent loop. The player plugin is optional.
+			if (Target.Platform == UnrealTargetPlatform.Win64 || Target.Platform == UnrealTargetPlatform.Mac ||
+				Target.Platform == UnrealTargetPlatform.Linux)
+			{
+				RuntimeDependencies.Add("$(PluginDir)/Content/Movies/expedition-sky.webm", StagedFileType.NonUFS);
+			}
+		}
+
 		PrivateDependencyModuleNames.AddRange(new string[] {
+			"Json",
+			"MoviePlayer",
 			// FPlatformApplicationMisc::RequiresVirtualKeyboard, the runtime signal
 			// SVaCuusWidget::TickVirtualKeyboard arbitrates the IME and the on-screen
 			// keyboard with (the same one SlateEditableTextLayout.cpp:879 uses). Engine

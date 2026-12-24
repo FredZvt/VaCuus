@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -40,6 +40,7 @@ struct FVaCuusGlassEntry
 	 * blur per entry instead of a chain.
 	 */
 	float Sigma = 0.0f;
+	TArray<FVaCuusFilterData> MaterialChain;
 
 	/**
 	 * The panel's own opacity: the glass draw scales its coverage by it, so the blur

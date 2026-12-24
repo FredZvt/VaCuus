@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -6,6 +6,7 @@
 
 #include "VaCuusInputEvent.h"
 #include "VaCuusJsValue.h"
+#include "VaCuusRuntimeProfiler.h"
 #include "VaCuusViewStatus.h"
 
 #include "Containers/SpscQueue.h"
@@ -62,6 +63,9 @@ enum class EVaCuusCommandKind : uint8
 
 	/** Payload is a path for the RmlUi file interface (relative to a DevUI root -- see VaCuusContentPaths.h). */
 	LoadDocumentFile,
+#if WITH_EDITOR
+	RefreshStyleSheet,
+#endif
 
 	/** Payload is RML source text, loaded from memory. */
 	LoadDocumentMemory,
@@ -78,6 +82,9 @@ enum class EVaCuusCommandKind : uint8
 	 * answer itself waits for the end of the frame -- see FVaCuusUIThread::AnswerBoundsQueries.
 	 */
 	QueryElementBounds,
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	Agent,
+#endif
 
 	/**
 	 * Creates one data model on the view's context and binds its variables to the model's
@@ -261,6 +268,11 @@ struct FVaCuusUICommand
 	/** LoadFontFace only: whether the face joins RmlUi's ordered fallback chain. */
 	bool bFallbackFace = false;
 
+#if WITH_EDITOR
+	/** File load only. The watcher may already have returned when the worker wakes. */
+	bool bPreserveLiveState = false;
+#endif
+
 	/**
 	 * ExecuteScript only: the name errors and backtraces report for Payload.
 	 * A second string rather than a packed encoding in Payload, because the
@@ -278,6 +290,7 @@ struct FVaCuusUICommand
 
 	/** View size in pixels; ZeroValue means "leave the current size alone". */
 	FIntPoint ViewSize = FIntPoint::ZeroValue;
+	FIntVector4 SafeArea = FIntVector4(0);
 
 	/**
 	 * Resize only: RmlUi's density-independent pixel ratio for the view's context -- what one
@@ -288,6 +301,9 @@ struct FVaCuusUICommand
 
 	/** QueryElementBounds only: the shared result the game thread is polling. */
 	TSharedPtr<FVaCuusElementBoundsQuery> BoundsQuery;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	TSharedPtr<struct FVaCuusAgentQuery> AgentQuery;
+#endif
 
 	/** SetVisible only. */
 	bool bVisible = true;
@@ -390,4 +406,7 @@ struct FVaCuusUIQueues
 {
 	FVaCuusCommandQueue Commands;
 	FVaCuusInputQueue Input;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	VaCuusProfile::FProfiler Profiler;
+#endif
 };

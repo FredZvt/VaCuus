@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -122,6 +122,14 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus")
 	bool bTakesKeyboardFocus = true;
+
+	/**
+	 * Use the owning local player's Slate user for input and focus. Put one widget tree per
+	 * controller on its player screen. Disable for a shared menu. Without an owning player
+	 * the widget accepts all users. Like Takes Keyboard Focus this is read on rebuild.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus|Input")
+	bool bRestrictInputToOwningPlayer = true;
 
 	/**
 	 * Replaces the current document. Asynchronous, like everything else on the view:

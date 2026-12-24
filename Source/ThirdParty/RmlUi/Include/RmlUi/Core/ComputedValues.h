@@ -85,7 +85,7 @@ namespace Style {
 
 	struct InheritedValues {
 		InheritedValues() :
-			font_weight(FontWeight::Normal), font_kerning(FontKerning::Auto), has_letter_spacing(0), font_style(FontStyle::Normal),
+			font_weight(FontWeight::Normal), font_kerning(FontKerning::Auto), font_rendering(FontRendering::Auto), font_style(FontStyle::Normal),
 			has_font_effect(false), pointer_events(PointerEvents::Auto), focus(Focus::Auto), text_align(TextAlign::Left),
 			text_decoration(TextDecoration::None), text_transform(TextTransform::None), white_space(WhiteSpace::Normal),
 			word_break(WordBreak::Normal), direction(Direction::Auto), line_height_inherit_type(LineHeight::Number)
@@ -96,13 +96,14 @@ namespace Style {
 		FontFaceHandle font_face_handle = 0;
 
 		float font_size = 12.f;
+		float letter_spacing = 0.f;
 
 		float opacity = 1;
 		Colourb color = Colourb(255, 255, 255);
 
 		FontWeight font_weight : 10;
 		FontKerning font_kerning : 2;
-		uint16_t has_letter_spacing : 1;
+		FontRendering font_rendering : 2;
 
 		FontStyle font_style : 1;
 		bool has_font_effect : 1;
@@ -195,20 +196,20 @@ namespace Style {
 		// clang-format off
 
 		// -- Common --
-		LengthPercentageAuto width()               const { return LengthPercentageAuto(common.width_type, common.width_value); }
-		LengthPercentageAuto height()              const { return LengthPercentageAuto(common.height_type, common.height_value); }
-		LengthPercentageAuto margin_top()          const { return LengthPercentageAuto(common.margin_top_type, common.margin_top_value); }
-		LengthPercentageAuto margin_right()        const { return LengthPercentageAuto(common.margin_right_type, common.margin_right_value); }
-		LengthPercentageAuto margin_bottom()       const { return LengthPercentageAuto(common.margin_bottom_type, common.margin_bottom_value); }
-		LengthPercentageAuto margin_left()         const { return LengthPercentageAuto(common.margin_left_type, common.margin_left_value); }
-		LengthPercentage     padding_top()         const { return LengthPercentage(common.padding_top_type, common.padding_top_value); }
-		LengthPercentage     padding_right()       const { return LengthPercentage(common.padding_right_type, common.padding_right_value); }
-		LengthPercentage     padding_bottom()      const { return LengthPercentage(common.padding_bottom_type, common.padding_bottom_value); }
-		LengthPercentage     padding_left()        const { return LengthPercentage(common.padding_left_type, common.padding_left_value); }
-		LengthPercentageAuto top()                 const { return LengthPercentageAuto(common.top_type, common.top_value); }
-		LengthPercentageAuto right()               const { return LengthPercentageAuto(common.right_type, common.right_value); }
-		LengthPercentageAuto bottom()              const { return LengthPercentageAuto(common.bottom_type, common.bottom_value); }
-		LengthPercentageAuto left()                const { return LengthPercentageAuto(common.left_type, common.left_value); }
+		LengthPercentageAuto width()               const { return LengthPercentageAuto(common.width_type, common.width_value, offsets ? offsets->width : 0.f, true); }
+		LengthPercentageAuto height()              const { return LengthPercentageAuto(common.height_type, common.height_value, offsets ? offsets->height : 0.f, true); }
+		LengthPercentageAuto margin_top()          const { return LengthPercentageAuto(common.margin_top_type, common.margin_top_value, offsets ? offsets->margin_top : 0.f, false); }
+		LengthPercentageAuto margin_right()        const { return LengthPercentageAuto(common.margin_right_type, common.margin_right_value, offsets ? offsets->margin_right : 0.f, false); }
+		LengthPercentageAuto margin_bottom()       const { return LengthPercentageAuto(common.margin_bottom_type, common.margin_bottom_value, offsets ? offsets->margin_bottom : 0.f, false); }
+		LengthPercentageAuto margin_left()         const { return LengthPercentageAuto(common.margin_left_type, common.margin_left_value, offsets ? offsets->margin_left : 0.f, false); }
+		LengthPercentage     padding_top()         const { return LengthPercentage(common.padding_top_type, common.padding_top_value, offsets ? offsets->padding_top : 0.f, false); }
+		LengthPercentage     padding_right()       const { return LengthPercentage(common.padding_right_type, common.padding_right_value, offsets ? offsets->padding_right : 0.f, false); }
+		LengthPercentage     padding_bottom()      const { return LengthPercentage(common.padding_bottom_type, common.padding_bottom_value, offsets ? offsets->padding_bottom : 0.f, false); }
+		LengthPercentage     padding_left()        const { return LengthPercentage(common.padding_left_type, common.padding_left_value, offsets ? offsets->padding_left : 0.f, false); }
+		LengthPercentageAuto top()                 const { return LengthPercentageAuto(common.top_type, common.top_value, offsets ? offsets->top : 0.f, false); }
+		LengthPercentageAuto right()               const { return LengthPercentageAuto(common.right_type, common.right_value, offsets ? offsets->right : 0.f, false); }
+		LengthPercentageAuto bottom()              const { return LengthPercentageAuto(common.bottom_type, common.bottom_value, offsets ? offsets->bottom : 0.f, false); }
+		LengthPercentageAuto left()                const { return LengthPercentageAuto(common.left_type, common.left_value, offsets ? offsets->left : 0.f, false); }
 		NumberAuto           z_index()             const { return NumberAuto(common.z_index_type, common.z_index_value); }
 		float                border_top_width()    const { return (float)common.border_top_width; }
 		float                border_right_width()  const { return (float)common.border_right_width; }
@@ -234,10 +235,11 @@ namespace Style {
 		String         cursor()           const;
 		FontFaceHandle font_face_handle() const { return inherited.font_face_handle; }
 		float          font_size()        const { return inherited.font_size; }
-		float          letter_spacing()   const;
+		float          letter_spacing()   const { return inherited.letter_spacing; }
 		bool           has_font_effect()  const { return inherited.has_font_effect; }
 		FontStyle      font_style()       const { return inherited.font_style; }
 		FontWeight     font_weight()      const { return inherited.font_weight; }
+		FontRendering  font_rendering()   const { return inherited.font_rendering; }
 		FontKerning    font_kerning()     const { return inherited.font_kerning; }
 		PointerEvents  pointer_events()   const { return inherited.pointer_events; }
 		Focus          focus()            const { return inherited.focus; }
@@ -253,19 +255,19 @@ namespace Style {
 		Direction      direction()        const { return inherited.direction; }
 
 		// -- Rare --
-		MinWidth          min_width()                  const { return LengthPercentage(rare.min_width_type, rare.min_width); }
-		MaxWidth          max_width()                  const { return LengthPercentage(rare.max_width_type, rare.max_width); }
-		MinHeight         min_height()                 const { return LengthPercentage(rare.min_height_type, rare.min_height); }
-		MaxHeight         max_height()                 const { return LengthPercentage(rare.max_height_type, rare.max_height); }
+		MinWidth          min_width()                  const { return LengthPercentage(rare.min_width_type, rare.min_width, offsets ? offsets->min_width : 0.f, true); }
+		MaxWidth          max_width()                  const { return LengthPercentage(rare.max_width_type, rare.max_width, offsets ? offsets->max_width : 0.f, true); }
+		MinHeight         min_height()                 const { return LengthPercentage(rare.min_height_type, rare.min_height, offsets ? offsets->min_height : 0.f, true); }
+		MaxHeight         max_height()                 const { return LengthPercentage(rare.max_height_type, rare.max_height, offsets ? offsets->max_height : 0.f, true); }
 		VerticalAlign     vertical_align()             const { return VerticalAlign(rare.vertical_align_type, rare.vertical_align_length); }
 		const             AnimationList* animation()   const;
 		const             TransitionList* transition() const;
 		float             perspective()                const { return rare.perspective; }
-		PerspectiveOrigin perspective_origin_x()       const { return LengthPercentage(rare.perspective_origin_x_type, rare.perspective_origin_x); }
-		PerspectiveOrigin perspective_origin_y()       const { return LengthPercentage(rare.perspective_origin_y_type, rare.perspective_origin_y); }
+		PerspectiveOrigin perspective_origin_x()       const { return LengthPercentage(rare.perspective_origin_x_type, rare.perspective_origin_x, offsets ? offsets->perspective_origin_x : 0.f); }
+		PerspectiveOrigin perspective_origin_y()       const { return LengthPercentage(rare.perspective_origin_y_type, rare.perspective_origin_y, offsets ? offsets->perspective_origin_y : 0.f); }
 		TransformPtr      transform()                  const { return GetLocalProperty(PropertyId::Transform, TransformPtr()); }
-		TransformOrigin   transform_origin_x()         const { return LengthPercentage(rare.transform_origin_x_type, rare.transform_origin_x); }
-		TransformOrigin   transform_origin_y()         const { return LengthPercentage(rare.transform_origin_y_type, rare.transform_origin_y); }
+		TransformOrigin   transform_origin_x()         const { return LengthPercentage(rare.transform_origin_x_type, rare.transform_origin_x, offsets ? offsets->transform_origin_x : 0.f); }
+		TransformOrigin   transform_origin_y()         const { return LengthPercentage(rare.transform_origin_y_type, rare.transform_origin_y, offsets ? offsets->transform_origin_y : 0.f); }
 		float             transform_origin_z()         const { return rare.transform_origin_z; }
 		bool              has_local_transform()        const { return rare.has_local_transform; }
 		bool              has_local_perspective()      const { return rare.has_local_perspective; }
@@ -277,21 +279,28 @@ namespace Style {
 		JustifyContent    justify_content()            const { return GetLocalPropertyKeyword(PropertyId::JustifyContent, JustifyContent::FlexStart); }
 		float             flex_grow()                  const { return GetLocalProperty(PropertyId::FlexGrow, 0.f); }
 		float             flex_shrink()                const { return GetLocalProperty(PropertyId::FlexShrink, 1.f); }
-		FlexBasis         flex_basis()                 const { return LengthPercentageAuto(rare.flex_basis_type, rare.flex_basis); }
-		float             border_top_left_radius()     const { return (float)rare.border_top_left_radius; }
-		float             border_top_right_radius()    const { return (float)rare.border_top_right_radius; }
-		float             border_bottom_right_radius() const { return (float)rare.border_bottom_right_radius; }
-		float             border_bottom_left_radius()  const { return (float)rare.border_bottom_left_radius; }
-		CornerSizes       border_radius()              const { return {(float)rare.border_top_left_radius,     (float)rare.border_top_right_radius,
-		                                                               (float)rare.border_bottom_right_radius, (float)rare.border_bottom_left_radius}; }
+		FlexBasis         flex_basis()                 const { return LengthPercentageAuto(rare.flex_basis_type, rare.flex_basis, offsets ? offsets->flex_basis : 0.f, true); }
+		float             border_top_left_radius()     const { return border_radius()[0]; }
+		float             border_top_right_radius()    const { return border_radius()[1]; }
+		float             border_bottom_right_radius() const { return border_radius()[2]; }
+		float             border_bottom_left_radius()  const { return border_radius()[3]; }
+		bool              has_relative_radius()        const { return offsets && offsets->radius_percent != CornerSizes{}; }
+		CornerSizes       border_radius(const Vector2f* border_size = nullptr) const
+		{
+			CornerSizes result = {(float)rare.border_top_left_radius, (float)rare.border_top_right_radius,
+				(float)rare.border_bottom_right_radius, (float)rare.border_bottom_left_radius};
+			if (has_relative_radius())
+				ResolveBorderRadii(result, border_size);
+			return result;
+		}
 		TextOverflow      text_overflow()              const { return rare.text_overflow; }
 		String            text_overflow_string()       const { return GetLocalProperty(PropertyId::TextOverflow, String());; }
 		Clip              clip()                       const { return rare.clip; }
 		Drag              drag()                       const { return rare.drag; }
 		TabIndex          tab_index()                  const { return rare.tab_index; }
 		Colourb           image_color()                const { return rare.image_color; }
-		LengthPercentage  row_gap()                    const { return LengthPercentage(rare.row_gap_type, rare.row_gap); }
-		LengthPercentage  column_gap()                 const { return LengthPercentage(rare.column_gap_type, rare.column_gap); }
+		LengthPercentage  row_gap()                    const { return LengthPercentage(rare.row_gap_type, rare.row_gap, offsets ? offsets->row_gap : 0.f, true); }
+		LengthPercentage  column_gap()                 const { return LengthPercentage(rare.column_gap_type, rare.column_gap, offsets ? offsets->column_gap : 0.f, true); }
 		OverscrollBehavior overscroll_behavior()       const { return rare.overscroll_behavior; }
 		float             scrollbar_margin()           const { return rare.scrollbar_margin; }
 		bool              has_mask_image()             const { return rare.has_mask_image; }
@@ -302,20 +311,20 @@ namespace Style {
 
 		// -- Assignment --
 		// Common
-		void width              (LengthPercentageAuto value) { common.width_type          = value.type; common.width_value          = value.value; }
-		void height             (LengthPercentageAuto value) { common.height_type         = value.type; common.height_value         = value.value; }
-		void margin_top         (LengthPercentageAuto value) { common.margin_top_type     = value.type; common.margin_top_value     = value.value; }
-		void margin_right       (LengthPercentageAuto value) { common.margin_right_type   = value.type; common.margin_right_value   = value.value; }
-		void margin_bottom      (LengthPercentageAuto value) { common.margin_bottom_type  = value.type; common.margin_bottom_value  = value.value; }
-		void margin_left        (LengthPercentageAuto value) { common.margin_left_type    = value.type; common.margin_left_value    = value.value; }
-		void padding_top        (LengthPercentage value)     { common.padding_top_type    = value.type; common.padding_top_value    = value.value; }
-		void padding_right      (LengthPercentage value)     { common.padding_right_type  = value.type; common.padding_right_value  = value.value; }
-		void padding_bottom     (LengthPercentage value)     { common.padding_bottom_type = value.type; common.padding_bottom_value = value.value; }
-		void padding_left       (LengthPercentage value)     { common.padding_left_type   = value.type; common.padding_left_value   = value.value; }
-		void top                (LengthPercentageAuto value) { common.top_type            = value.type; common.top_value            = value.value; }
-		void right              (LengthPercentageAuto value) { common.right_type          = value.type; common.right_value          = value.value; }
-		void bottom             (LengthPercentageAuto value) { common.bottom_type         = value.type; common.bottom_value         = value.value; }
-		void left               (LengthPercentageAuto value) { common.left_type           = value.type; common.left_value           = value.value; }
+		void width              (LengthPercentageAuto value) { common.width_type          = value.type; common.width_value          = value.value; SetOffset(&Offsets::width, value.offset); }
+		void height             (LengthPercentageAuto value) { common.height_type         = value.type; common.height_value         = value.value; SetOffset(&Offsets::height, value.offset); }
+		void margin_top         (LengthPercentageAuto value) { common.margin_top_type     = value.type; common.margin_top_value     = value.value; SetOffset(&Offsets::margin_top, value.offset); }
+		void margin_right       (LengthPercentageAuto value) { common.margin_right_type   = value.type; common.margin_right_value   = value.value; SetOffset(&Offsets::margin_right, value.offset); }
+		void margin_bottom      (LengthPercentageAuto value) { common.margin_bottom_type  = value.type; common.margin_bottom_value  = value.value; SetOffset(&Offsets::margin_bottom, value.offset); }
+		void margin_left        (LengthPercentageAuto value) { common.margin_left_type    = value.type; common.margin_left_value    = value.value; SetOffset(&Offsets::margin_left, value.offset); }
+		void padding_top        (LengthPercentage value)     { common.padding_top_type    = value.type; common.padding_top_value    = value.value; SetOffset(&Offsets::padding_top, value.offset); }
+		void padding_right      (LengthPercentage value)     { common.padding_right_type  = value.type; common.padding_right_value  = value.value; SetOffset(&Offsets::padding_right, value.offset); }
+		void padding_bottom     (LengthPercentage value)     { common.padding_bottom_type = value.type; common.padding_bottom_value = value.value; SetOffset(&Offsets::padding_bottom, value.offset); }
+		void padding_left       (LengthPercentage value)     { common.padding_left_type   = value.type; common.padding_left_value   = value.value; SetOffset(&Offsets::padding_left, value.offset); }
+		void top                (LengthPercentageAuto value) { common.top_type            = value.type; common.top_value            = value.value; SetOffset(&Offsets::top, value.offset); }
+		void right              (LengthPercentageAuto value) { common.right_type          = value.type; common.right_value          = value.value; SetOffset(&Offsets::right, value.offset); }
+		void bottom             (LengthPercentageAuto value) { common.bottom_type         = value.type; common.bottom_value         = value.value; SetOffset(&Offsets::bottom, value.offset); }
+		void left               (LengthPercentageAuto value) { common.left_type           = value.type; common.left_value           = value.value; SetOffset(&Offsets::left, value.offset); }
 		void z_index            (NumberAuto value)           { common.z_index_type        = value.type; common.z_index_value        = value.value; }
 		void border_top_width   (int16_t value)              { common.border_top_width    = value; }
 		void border_right_width (int16_t value)              { common.border_right_width  = value; }
@@ -338,10 +347,11 @@ namespace Style {
 		// Inherited
 		void font_face_handle  (FontFaceHandle value) { inherited.font_face_handle   = value; }
 		void font_size         (float value)          { inherited.font_size          = value; }
-		void has_letter_spacing(bool value)           { inherited.has_letter_spacing = value; }
+		void letter_spacing(float value)              { inherited.letter_spacing = value; }
 		void has_font_effect   (bool value)           { inherited.has_font_effect    = value; }
 		void font_style        (FontStyle value)      { inherited.font_style         = value; }
 		void font_weight       (FontWeight value)     { inherited.font_weight        = value; }
+		void font_rendering    (FontRendering value)  { inherited.font_rendering     = value; }
 		void font_kerning      (FontKerning value)    { inherited.font_kerning       = value; }
 		void pointer_events    (PointerEvents value)  { inherited.pointer_events     = value; }
 		void focus             (Focus value)          { inherited.focus              = value; }
@@ -356,26 +366,26 @@ namespace Style {
 		void language          (const String& value)  { inherited.language           = value; }
 		void direction         (Direction value)      { inherited.direction          = value; }
 		// Rare
-		void min_width                 (MinWidth value)          { rare.min_width_type             = value.type; rare.min_width                  = value.value; }
-		void max_width                 (MaxWidth value)          { rare.max_width_type             = value.type; rare.max_width                  = value.value; }
-		void min_height                (MinHeight value)         { rare.min_height_type            = value.type; rare.min_height                 = value.value; }
-		void max_height                (MaxHeight value)         { rare.max_height_type            = value.type; rare.max_height                 = value.value; }
+		void min_width                 (MinWidth value)          { rare.min_width_type             = value.type; rare.min_width                  = value.value; SetOffset(&Offsets::min_width, value.offset); }
+		void max_width                 (MaxWidth value)          { rare.max_width_type             = value.type; rare.max_width                  = value.value; SetOffset(&Offsets::max_width, value.offset); }
+		void min_height                (MinHeight value)         { rare.min_height_type            = value.type; rare.min_height                 = value.value; SetOffset(&Offsets::min_height, value.offset); }
+		void max_height                (MaxHeight value)         { rare.max_height_type            = value.type; rare.max_height                 = value.value; SetOffset(&Offsets::max_height, value.offset); }
 		void vertical_align            (VerticalAlign value)     { rare.vertical_align_type        = value.type; rare.vertical_align_length      = value.value; }
-		void perspective_origin_x      (PerspectiveOrigin value) { rare.perspective_origin_x_type  = value.type; rare.perspective_origin_x       = value.value; }
-		void perspective_origin_y      (PerspectiveOrigin value) { rare.perspective_origin_y_type  = value.type; rare.perspective_origin_y       = value.value; }
-		void transform_origin_x        (TransformOrigin value)   { rare.transform_origin_x_type    = value.type; rare.transform_origin_x         = value.value; }
-		void transform_origin_y        (TransformOrigin value)   { rare.transform_origin_y_type    = value.type; rare.transform_origin_y         = value.value; }
-		void row_gap                   (LengthPercentage value)  { rare.row_gap_type               = value.type; rare.row_gap                    = value.value; }
-		void column_gap                (LengthPercentage value)  { rare.column_gap_type            = value.type; rare.column_gap                 = value.value; }
-		void flex_basis                (FlexBasis value)         { rare.flex_basis_type            = value.type; rare.flex_basis                 = value.value; }
+		void perspective_origin_x      (PerspectiveOrigin value) { rare.perspective_origin_x_type  = value.type; rare.perspective_origin_x       = value.value; SetOffset(&Offsets::perspective_origin_x, value.offset); }
+		void perspective_origin_y      (PerspectiveOrigin value) { rare.perspective_origin_y_type  = value.type; rare.perspective_origin_y       = value.value; SetOffset(&Offsets::perspective_origin_y, value.offset); }
+		void transform_origin_x        (TransformOrigin value)   { rare.transform_origin_x_type    = value.type; rare.transform_origin_x         = value.value; SetOffset(&Offsets::transform_origin_x, value.offset); }
+		void transform_origin_y        (TransformOrigin value)   { rare.transform_origin_y_type    = value.type; rare.transform_origin_y         = value.value; SetOffset(&Offsets::transform_origin_y, value.offset); }
+		void row_gap                   (LengthPercentage value)  { rare.row_gap_type               = value.type; rare.row_gap                    = value.value; SetOffset(&Offsets::row_gap, value.offset); }
+		void column_gap                (LengthPercentage value)  { rare.column_gap_type            = value.type; rare.column_gap                 = value.value; SetOffset(&Offsets::column_gap, value.offset); }
+		void flex_basis                (FlexBasis value)         { rare.flex_basis_type            = value.type; rare.flex_basis                 = value.value; SetOffset(&Offsets::flex_basis, value.offset); }
 		void transform_origin_z        (float value)             { rare.transform_origin_z         = value; }
 		void perspective               (float value)             { rare.perspective                = value; }
 		void has_local_perspective     (bool value)              { rare.has_local_perspective      = value; }
 		void has_local_transform       (bool value)              { rare.has_local_transform        = value; }
-		void border_top_left_radius    (float value)             { rare.border_top_left_radius     = (int16_t)value; }
-		void border_top_right_radius   (float value)             { rare.border_top_right_radius    = (int16_t)value; }
-		void border_bottom_right_radius(float value)             { rare.border_bottom_right_radius = (int16_t)value; }
-		void border_bottom_left_radius (float value)             { rare.border_bottom_left_radius  = (int16_t)value; }
+		void border_top_left_radius    (LengthPercentage value)  { SetBorderRadius(0, rare.border_top_left_radius, value); }
+		void border_top_right_radius   (LengthPercentage value)  { SetBorderRadius(1, rare.border_top_right_radius, value); }
+		void border_bottom_right_radius(LengthPercentage value)  { SetBorderRadius(2, rare.border_bottom_right_radius, value); }
+		void border_bottom_left_radius (LengthPercentage value)  { SetBorderRadius(3, rare.border_bottom_left_radius, value); }
 		void text_overflow             (TextOverflow value)      { rare.text_overflow              = value; }
 		void clip                      (Clip value)              { rare.clip                       = value; }
 		void drag                      (Drag value)              { rare.drag                       = value; }
@@ -396,6 +406,10 @@ namespace Style {
 		{
 			common = other.common;
 			rare = other.rare;
+			if (other.offsets)
+				offsets = MakeUnique<Offsets>(*other.offsets);
+			else if (offsets)
+				*offsets = {};
 		}
 		void CopyInherited(const ComputedValues& parent) { inherited = parent.inherited; }
 
@@ -415,7 +429,28 @@ namespace Style {
 			return default_value;
 		}
 
-		const Property* GetLocalPropertyWithResolvedVariables(PropertyId id) const;
+		RMLUICORE_API const Property* GetLocalPropertyWithResolvedVariables(PropertyId id) const;
+
+		// Most elements have no mixed lengths. Keep their packed layout values and
+		// allocate the pixel offsets only for elements that actually need them.
+		struct Offsets {
+			float width, height, min_width, max_width, min_height, max_height;
+			float margin_top, margin_right, margin_bottom, margin_left;
+			float padding_top, padding_right, padding_bottom, padding_left;
+			float left, top, right, bottom, row_gap, column_gap, flex_basis;
+			float perspective_origin_x, perspective_origin_y, transform_origin_x, transform_origin_y;
+			CornerSizes radius_percent{}, radius_offset{};
+		};
+		RMLUICORE_API void SetBorderRadius(int index, int16_t& fixed, LengthPercentage length);
+		RMLUICORE_API void ResolveBorderRadii(CornerSizes& result, const Vector2f* border_size) const;
+		void SetOffset(float Offsets::*member, float value)
+		{
+			if (!offsets && value != 0.f)
+				offsets = MakeUnique<Offsets>();
+			if (offsets)
+				(*offsets).*member = value;
+		}
+		UniquePtr<Offsets> offsets;
 
 		Element* element = nullptr;
 

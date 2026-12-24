@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 using UnrealBuildTool;
 using System.IO;
@@ -18,7 +18,7 @@ public class VaCuusJs : ModuleRules
 		bEnableExceptions = false;
 		CppStandard = CppStandardVersion.Cpp20;
 
-		// QuickJS checks native stack use against a 256 KB budget (VaCuusJsRuntime.cpp:109-115).
+		// QuickJS checks native stack use against a per-platform budget in FVaCuusJsRuntime.
 		// UBT's DebugGame default for project modules (UEBuildModuleCPP.cs:2626-2632) can exhaust
 		// it during a Preact mount. Override that default while respecting explicit target rules.
 		if (Target.Configuration == UnrealTargetConfiguration.DebugGame && OptimizeCode == CodeOptimization.Default)
@@ -125,6 +125,8 @@ public class VaCuusJs : ModuleRules
 		// gamepad/keyboard presses through the production input path, and
 		// FVaCuusInputEvent's factories take FKeys (EKeys:: symbols live in
 		// InputCore, which VaCuus itself links Publicly for the same reason).
-		PrivateDependencyModuleNames.AddRange(new[] { "Core", "InputCore", "VaCuus", "VaCuusRml" });
+		// VaCuusModelChangeTest owns a UGameInstance and strong object pointers.
+		// Its DLL must link their imports directly on Windows.
+		PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "VaCuus", "VaCuusRml" });
 	}
 }

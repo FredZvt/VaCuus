@@ -1,14 +1,42 @@
 # Performance guide — the budgets, the numbers, and the idioms that hit them
 
+## Northbound HUD
+
+Run `vacuus.RefHud` for the Northbound scoreboard. On 2026-12-15 we ran
+UE 5.9.0 Development on Linux with Vulkan, a Ryzen 9 7950X3D and an RTX 3090 Ti.
+We used an empty level with no player input. With your project path as the
+first argument to `UnrealEditor`, append the following options.
+
+```sh
+/Engine/Maps/Entry -game -RenderOffscreen -vulkan -ForceRes -resx=1920 -resy=1080 \
+  -unattended -nosound -seconds=38 \
+  -ExecCmds="t.MaxFPS 60, vacuus.RefHud, vacuus.RefHud.Count 2, vacuus.RefHud.Count 34, vacuus.M1HUD.PerfLog 1"
+```
+
+Discard the first five seconds. Take the next six 5-second `PerfLog [win]` windows.
+For each, sum the logged mean times of GameTick, SlateTick, OnPaint, ModelSample
+and Input on the game thread, and Update and Record on the UI thread. The mean
+of those six sums was **0.029 ms** on the game thread and **2.495 ms** for UI
+update and recording. The draw count was **1,197 per frame**. Both node counts
+were 1,732. These are CPU stage times for the demo. They exclude GPU work and
+other stages such as the JavaScript pump. Results vary with build and hardware.
+
+## Original reference HUD
+
+The August 2026 budget table uses the original HUD. Run `vacuus.RefHud baseline` to
+load that layout. The default `vacuus.RefHud` shows Northbound with the same
+two 24-player arrays, 64 blips, 52 event rows, 18 cooldowns and 24 damage values.
+Both have 1,732 live nodes. Their draw counts and timing differ.
+
 The reference-HUD baseline measurements below predate SVG/Lottie integration.
 For vector rasterization costs, sizes and the dedicated measurement, see
 [vector assets](vector-assets.md).
 
 Everything here is measured, and you can re-run all of it: the workload is the
-plugin's own reference HUD (`vacuus.RefHud` — 1,732 nodes at declared steady state,
+plugin's original reference HUD (`vacuus.RefHud baseline` — 1,732 nodes at declared steady state,
 every driver family live), the instrument is the built-in perf logger
 (`vacuus.M1HUD.PerfLog 1`; in packaged Shipping the plugin-parsed launch flags
-`-VaCuusRefHud -VaCuusPerfLog`). The full evidence with methods per row is
+`-VaCuusRefHud -VaCuusRefHudBaseline -VaCuusPerfLog`). The full evidence with methods per row is
 `docs/passport/2026-08-vacuus-perf-passport.md`; this page is what to DO with it.
 
 **Measurement venue for every number below:** 7950X3D, Linux, Vulkan, offscreen
@@ -162,6 +190,25 @@ blur is composite-time work, deliberately outside the publish gate. The referenc
 HUD publishes 100% by design (it animates every frame); your pause menu should look
 like the M1 number, and `vacuus.M1HUD.PerfLog 1` prints the ratio so you can check.
 
+### Skipping the UI work on a static screen
+
+Set `vacuus.StaticSleep 1` to skip the update, hit-region snapshot and recording
+for a quiet document. The default is `0`. The view must first record two unchanged
+frames, and RmlUi must have no scheduled update. The previous render target and
+input snapshot remain available. The UI thread still processes commands, events,
+model data and completed image decodes on every tick.
+
+A command wakes every view. Input and newly applied model values wake the target
+view. A live JavaScript context, a pending animation or cursor timer, outstanding
+texture work, drawn materials or external textures, an enabled texture budget, or
+`vacuus.IdleGate 0` keeps recording active. Custom RmlUi elements that need a
+future update must schedule it through `Context::RequestNextUpdate`.
+
+Compare `UVaCuusView::GetFramesSlept()` before and after a quiet interval.
+Skipped ticks do not advance `GetFramesRecorded()` or `GetFramesPublished()`.
+Use `vacuus.StaticSleep 0` for capture jobs that wait for a fixed number of
+recorded frames.
+
 ## Layout boundaries
 
 By default, a layout change re-formats the whole document from its root.
@@ -190,13 +237,10 @@ What does NOT need a boundary: moving a slider bar, transforms, and replacing an
 
 ## Geometry antialiasing: `vacuus.ViewSampleCount`, off by default
 
-Most of a VaCuus frame is antialiased already and costs nothing extra for it: RmlUi's
-layout boxes are axis-aligned so their edges land on pixel boundaries, glyphs come out of
-an antialiased font atlas, and gradient decorators antialias their own stop edges
-analytically in the pixel shader. What is left is **polygon edges** — `border-radius`
-arcs, which RmlUi tessellates into a fan, and anything under a non-axis-aligned
-`transform`. On a single-sampled target those are a hard staircase, which is what a small
-dial ring reads as "broken pixels".
+Solid rounded backgrounds, circles and uniform frames use [analytic coverage](rendering-2.md)
+at the default sample count. Gradient stops also have their own antialiasing and
+glyphs use a font atlas. Multisampling can still help rotated quads, clip masks
+and tessellated shapes such as frames with different colors on each side.
 
 `vacuus.ViewSampleCount` (1 = default, 2, 4, 8) turns on MSAA for the per-view render
 target. The draws land in a multisampled companion and the render pass's own store action
@@ -205,8 +249,10 @@ the Slate composite, the world-panel copy, the mip chain and every screen coordi
 untouched. Values that are not powers of two round down; the platform maximum still
 applies, and the granted count is logged once per view.
 
-**What it buys, counted.** A `border-radius` disc and a rotated bar, measured as pixels
-that are neither the fill colour nor the background (`docs/research/proofs/3tg-view-msaa`):
+**Historical mesh measurements.** Before analytic coverage, the disk and rotated bar
+both used polygon edges. Each count below measures pixels between the fill and
+background colors (`docs/research/proofs/3tg-view-msaa`). The disk row applies
+only to that earlier renderer.
 
 | Shape | `ViewSampleCount 1` | `ViewSampleCount 4` |
 |---|---|---|
@@ -216,9 +262,8 @@ that are neither the fill colour nor the background (`docs/research/proofs/3tg-v
 | **text (control)** | byte-identical | byte-identical |
 | **gradient fill (control)** | byte-identical | byte-identical |
 
-Zero is not "few" — a single-sampled rasterizer produces a step function, so no pixel is
-ever partially covered. The three controls are the other half of the claim: MSAA multiplies
-COVERAGE samples and leaves texture sampling alone, so it cannot soften text or a fill.
+MSAA increases polygon coverage samples. The controls show how texture sampling
+and gradient fills responded on the measured setup.
 
 **What it costs.** Reference HUD (1,732 nodes, 908 draws/frame, publishing 100% by design),
 Dev venue, offscreen 1920×1080, 60 s per row, `vacuus.M1HUD.PerfLog 1`, 2026-08-06:

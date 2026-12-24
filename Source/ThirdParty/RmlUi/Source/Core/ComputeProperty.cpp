@@ -1,4 +1,5 @@
 #include "ComputeProperty.h"
+#include "PropertyParserCalc.h"
 #include "../../Include/RmlUi/Core/ComputedValues.h"
 #include "../../Include/RmlUi/Core/Property.h"
 #include "../../Include/RmlUi/Core/StringUtilities.h"
@@ -84,9 +85,16 @@ float ComputeAngle(NumericValue value)
 	return 0.0f;
 }
 
-float ComputeFontsize(NumericValue value, const Style::ComputedValues& values, const Style::ComputedValues* parent_values,
+float ComputeFontsize(const Property* property, const Style::ComputedValues& values, const Style::ComputedValues* parent_values,
 	const Style::ComputedValues* document_values, float dp_ratio, Vector2f vp_dimensions)
 {
+	if (property->unit == Unit::CALC)
+	{
+		const float parent_size = (parent_values ? parent_values : &DefaultComputedValues())->font_size();
+		const float root_size = (document_values && &values != document_values ? *document_values : DefaultComputedValues()).font_size();
+		return Math::Max(0.f, ResolveValue(ComputeLengthPercentage(property, parent_size, root_size, dp_ratio, vp_dimensions), parent_size));
+	}
+	const NumericValue value = property->GetNumericValue();
 	if (Any(value.unit & (Unit::PERCENT | Unit::EM | Unit::REM)))
 	{
 		// Relative values are based on the parent's or document's font size instead of our own.
@@ -135,6 +143,11 @@ Style::Clip ComputeClip(const Property* property)
 
 Style::LineHeight ComputeLineHeight(const Property* property, float font_size, float document_font_size, float dp_ratio, Vector2f vp_dimensions)
 {
+	if (property->unit == Unit::CALC)
+	{
+		const float height = Math::Max(0.f, ResolveValue(ComputeLengthPercentage(property, font_size, document_font_size, dp_ratio, vp_dimensions), font_size));
+		return Style::LineHeight(height, Style::LineHeight::Length, height);
+	}
 	if (Any(property->unit & Unit::LENGTH))
 	{
 		float value = ComputeLength(property->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions);
@@ -157,6 +170,8 @@ Style::LineHeight ComputeLineHeight(const Property* property, float font_size, f
 Style::VerticalAlign ComputeVerticalAlign(const Property* property, float line_height, float font_size, float document_font_size, float dp_ratio,
 	Vector2f vp_dimensions)
 {
+	if (property->unit == Unit::CALC)
+		return Style::VerticalAlign(ResolveValue(ComputeLengthPercentage(property, font_size, document_font_size, dp_ratio, vp_dimensions), line_height));
 	if (Any(property->unit & Unit::LENGTH))
 	{
 		float value = ComputeLength(property->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions);
@@ -175,6 +190,12 @@ Style::LengthPercentage ComputeLengthPercentage(const Property* property, float 
 	Vector2f vp_dimensions)
 {
 	using namespace Style;
+	if (property->unit == Unit::CALC)
+	{
+		LengthPercentage result;
+		ParseCalculatedLength(property->value.GetReference<String>(), {font_size, document_font_size, dp_ratio, vp_dimensions}, result);
+		return result;
+	}
 	if (property->unit == Unit::PERCENT)
 		return LengthPercentage(LengthPercentage::Percentage, property->Get<float>());
 
@@ -186,13 +207,11 @@ Style::LengthPercentageAuto ComputeLengthPercentageAuto(const Property* property
 	Vector2f vp_dimensions)
 {
 	using namespace Style;
-	if (property->unit == Unit::PERCENT)
-		return LengthPercentageAuto(LengthPercentageAuto::Percentage, property->Get<float>());
-	else if (property->unit == Unit::KEYWORD)
+	if (property->unit == Unit::KEYWORD)
 		return LengthPercentageAuto(LengthPercentageAuto::Auto);
-
-	return LengthPercentageAuto(LengthPercentageAuto::Length,
-		ComputeLength(property->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+	const LengthPercentage result = ComputeLengthPercentage(property, font_size, document_font_size, dp_ratio, vp_dimensions);
+	return LengthPercentageAuto(result.type == LengthPercentage::Length ? LengthPercentageAuto::Length : LengthPercentageAuto::Percentage,
+		result.value, result.offset);
 }
 
 Style::LengthPercentage ComputeOrigin(const Property* property, float font_size, float document_font_size, float dp_ratio, Vector2f vp_dimensions)
@@ -201,6 +220,8 @@ Style::LengthPercentage ComputeOrigin(const Property* property, float font_size,
 	static_assert(
 		(int)OriginX::Left == (int)OriginY::Top && (int)OriginX::Center == (int)OriginY::Center && (int)OriginX::Right == (int)OriginY::Bottom, "");
 
+	if (property->unit == Unit::CALC)
+		return ComputeLengthPercentage(property, font_size, document_font_size, dp_ratio, vp_dimensions);
 	if (property->unit == Unit::KEYWORD)
 	{
 		float percent = 0.0f;
@@ -223,6 +244,8 @@ Style::LengthPercentage ComputeOrigin(const Property* property, float font_size,
 Style::LengthPercentage ComputeMaxSize(const Property* property, float font_size, float document_font_size, float dp_ratio, Vector2f vp_dimensions)
 {
 	using namespace Style;
+	if (property->unit == Unit::CALC)
+		return ComputeLengthPercentage(property, font_size, document_font_size, dp_ratio, vp_dimensions);
 	if (Any(property->unit & Unit::KEYWORD))
 		return LengthPercentage(LengthPercentage::Length, FLT_MAX);
 	else if (Any(property->unit & Unit::PERCENT))
@@ -240,7 +263,7 @@ uint16_t ComputeBorderWidth(float computed_length)
 	if (computed_length <= 1.f)
 		return 1;
 
-	return uint16_t(computed_length + 0.5f);
+	return uint16_t(Math::Min(computed_length + 0.5f, 65535.f));
 }
 
 String GetFontFaceDescription(const String& font_family, Style::FontStyle style, Style::FontWeight weight)

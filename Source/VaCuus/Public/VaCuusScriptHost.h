@@ -1,10 +1,11 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
 #include "CoreMinimal.h"
 
 #include "VaCuusJsValue.h"
+#include "VaCuusInputDevice.h"
 
 #include "Templates/Function.h"
 #include "Templates/UniquePtr.h"
@@ -81,6 +82,11 @@ public:
 	 */
 	virtual void OnDocumentClosing(uint32 ViewId) = 0;
 
+#if WITH_EDITOR
+	/** UI thread. Scope a same-file editor handoff to the synchronous close/ready pair, if any. */
+	virtual void WithLiveReloadState(uint32 /*ViewId*/, TFunctionRef<void()> Load) { Load(); }
+#endif
+
 	/**
 	 * A new translation table has been installed; dispatch point for `vacuus.onLanguageChanged`
 	 * in every live view context. Tag is whatever the pusher labelled the table with, carried
@@ -99,6 +105,12 @@ public:
 	 */
 	virtual void OnTranslationTableChanged(const FString& /*Tag*/) {}
 
+	/** Before dispatch, while a gamepad direction and a keyboard arrow are still distinct. */
+	virtual void OnInputDevice(uint32 /*ViewId*/, EVaCuusInputDevice /*Device*/) {}
+
+	/** After this view's pending model updates have all reached their UI shadows. */
+	virtual void OnModelChanged(uint32 /*ViewId*/, FName /*Model*/) {}
+
 	/**
 	 * One pump per UI frame, between the data apply and the record loop: rAF
 	 * callbacks, due timers, then the bounded microtask drain (spec 3.5, built in
@@ -108,6 +120,12 @@ public:
 	 * animations never disagree about what time this frame is.
 	 */
 	virtual void PumpFrame(double NowSeconds) = 0;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	virtual void FlushAgentJobs(uint32 /*ViewId*/) {}
+#endif
+
+	/** Unknown script engines may mutate any DOM during PumpFrame. The default keeps each frame live. */
+	virtual bool RequiresDocumentUpdate(uint32 /*ViewId*/) const { return true; }
 
 	/**
 	 * The controlled GC point, called at the end of every UI frame after the

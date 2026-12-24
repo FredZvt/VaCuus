@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -138,6 +138,9 @@ public:
 	 * UI thread only, like everything else from Initialize() onwards.
 	 */
 	virtual void DrainAsyncArrivals() {}
+
+	/** The next frame must observe a command, input event or model update. UI thread only. */
+	virtual void RequestFrame() {}
 
 	/**
 	 * Drops cached file textures for this view: one by VFS source, or ALL when Source is

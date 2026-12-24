@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "Misc/AutomationTest.h"
 
@@ -449,7 +449,7 @@ bool FVaCuusClipMaskValueProtocolTest::RunTest(const FString& Parameters_)
 
 		// The clears are the cost this scheme exists to avoid. Logged as a NUMBER because that is
 		// the claim: the reference backend would have paid one full-target clear per Set
-		// (RmlUi_Renderer_GL3.cpp:1135-1137), i.e. ~360 of them for this run.
+		// (RmlUi_Renderer_GL3.cpp:1211-1213), i.e. ~360 of them for this run.
 		AddInfo(FString::Printf(TEXT("600 mixed operations needed %d full-target clears; the reference backend's ")
 								TEXT("clear-on-every-Set would have needed one per Set"),
 			NumClears));
@@ -642,9 +642,8 @@ bool FVaCuusClipMaskTwoMasksTest::RunTest(const FString& Parameters_)
 }
 
 /**
- * SetInverse: the area OUTSIDE the geometry passes (RenderInterface.h:12). Box-shadow's operation
- * — box-shadow needs two more things this bead does not build, but the clip-mask half of it is
- * this, and an unimplemented SetInverse would silently invert every shadow's clip.
+ * SetInverse: the area OUTSIDE the geometry passes (RenderInterface.h:12). An unimplemented
+ * SetInverse would silently invert every outer shadow's clip.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusClipMaskInverseTest, "VaCuus.Render.ClipMask.SetInverse",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

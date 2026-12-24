@@ -1,15 +1,18 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "VaCuusJsScriptHost.h"
 
 #include "VaCuusContentPaths.h"
 #include "VaCuusJs.h"
 #include "VaCuusJsEventListener.h"
+#include "VaCuusJsLiveState.h"
 #include "VaCuusJsModules.h"
 #include "VaCuusJsRuntime.h"
 #include "VaCuusJsScriptSource.h"
 #include "VaCuusJsViewContext.h"
 #include "VaCuusScriptDocument.h"
+#include "VaCuusProfileCallbacks.h"
+#include "HAL/PlatformTime.h"
 
 #include "HAL/IConsoleManager.h"
 
@@ -142,6 +145,7 @@ void FVaCuusJsScriptHost::OnViewAdded(uint32 ViewId)
 	// context on demand), so a view that never runs JS costs one map entry. The
 	// caller (AddView) has already refused duplicate ids.
 	ViewContexts.Add(ViewId, nullptr);
+	InputDevices.Add(ViewId, EVaCuusInputDevice::Keyboard);
 }
 
 void FVaCuusJsScriptHost::OnViewRemoved(uint32 ViewId)
@@ -189,6 +193,10 @@ void FVaCuusJsScriptHost::OnViewRemoved(uint32 ViewId)
 	// its destructor neuters its own cache first.
 	TUniquePtr<FVaCuusJsViewContext> Dying;
 	ViewContexts.RemoveAndCopyValue(ViewId, Dying);
+	InputDevices.Remove(ViewId);
+#if WITH_EDITOR
+	ReloadSnapshots.Remove(ViewId);
+#endif
 	Dying.Reset();
 
 	// The on*-routing map must not keep steering this view's documents at a
@@ -276,6 +284,9 @@ void FVaCuusJsScriptHost::OnDocumentReady(uint32 ViewId, Rml::ElementDocument* D
 	const FVaCuusScriptDocument* JsDocument = static_cast<const FVaCuusScriptDocument*>(Document);
 	if (JsDocument->GetCapturedScripts().empty())
 	{
+#if WITH_EDITOR
+		ReloadSnapshots.Remove(ViewId);
+#endif
 		// No <script> in <head> (a <body> script never reaches the capture --
 		// RmlUi has no body script handler, XMLNodeHandlerHead.cpp:84-91,
 		// :126-130 -- documented, not fought). The context stays lazy: nothing
@@ -289,12 +300,53 @@ void FVaCuusJsScriptHost::OnDocumentReady(uint32 ViewId, Rml::ElementDocument* D
 	// already logged, and the scripts are honestly lost with it.
 	if (FVaCuusJsViewContext* View = EnsureViewContext(ViewId))
 	{
+#if WITH_EDITOR
+		if (ReloadingView.IsSet() && ReloadingView.GetValue() == ViewId)
+		{
+			if (const auto* Snapshot = ReloadSnapshots.Find(ViewId))
+			{
+				const uint64 Errors = Runtime->GetNumErrors();
+				VaCuusJsLiveState::Install(*View, *Snapshot);
+				bReloadSourceMissing = false;
+				RunCapturedScripts(*View, *JsDocument);
+				if (!bReloadSourceMissing && Runtime->GetNumErrors() == Errors)
+				{
+					ReloadSnapshots.Remove(ViewId);
+				}
+				return;
+			}
+		}
+#endif
 		RunCapturedScripts(*View, *JsDocument);
 	}
 }
 
+#if WITH_EDITOR
+void FVaCuusJsScriptHost::WithLiveReloadState(uint32 ViewId, TFunctionRef<void()> Load)
+{
+	TGuardValue<TOptional<uint32>> Scope(ReloadingView, TOptional<uint32>(ViewId));
+	Load();
+}
+#endif
+
 void FVaCuusJsScriptHost::OnDocumentClosing(uint32 ViewId)
 {
+#if WITH_EDITOR
+	// This callback only runs after the replacement has been accepted. Capture before
+	// onUnload gets a chance to tear down components or disconnect their subscriptions.
+	if (!ReloadingView.IsSet() || ReloadingView.GetValue() != ViewId)
+	{
+		ReloadSnapshots.Remove(ViewId);
+	}
+	else if (auto* Active = FindViewContext(ViewId); Active && !ReloadSnapshots.Contains(ViewId))
+	{
+		auto Bytes = VaCuusJsLiveState::Save(*Active);
+		if (!Bytes.IsEmpty())
+		{
+			ReloadSnapshots.Add(ViewId, MoveTemp(Bytes));
+		}
+	}
+#endif
 	// Unload JS at Close() time (spec 3.4): the caller is the document host's
 	// CloseDocument, BEFORE Document->Close(), so the callback runs against a
 	// document that is still current and a tree whose deferred free has not
@@ -313,6 +365,28 @@ void FVaCuusJsScriptHost::OnDocumentClosing(uint32 ViewId)
 		{
 			It.RemoveCurrent();
 		}
+	}
+}
+
+void FVaCuusJsScriptHost::OnInputDevice(uint32 ViewId, EVaCuusInputDevice Device)
+{
+	EVaCuusInputDevice* Previous = InputDevices.Find(ViewId);
+	if (!Previous || *Previous == Device)
+	{
+		return;
+	}
+	*Previous = Device;
+	if (const auto* Entry = ViewContexts.Find(ViewId); Entry && Entry->IsValid())
+	{
+		(*Entry)->SetInputDevice(Device);
+	}
+}
+
+void FVaCuusJsScriptHost::OnModelChanged(uint32 ViewId, FName Model)
+{
+	if (const auto* Entry = ViewContexts.Find(ViewId); Entry && Entry->IsValid())
+	{
+		(*Entry)->DispatchModelChange(Model);
 	}
 }
 
@@ -380,6 +454,9 @@ void FVaCuusJsScriptHost::RunCapturedScripts(FVaCuusJsViewContext& View, const F
 			FString ServedFrom;
 			if (!VaCuusJsScriptSource::ReadScriptByVfsPath(SrcPath, Source, &ServedFrom))
 			{
+#if WITH_EDITOR
+				bReloadSourceMissing = true;
+#endif
 				UE_LOG(LogVaCuusJS, Error,
 					TEXT("View %u: <script src=\"%s\"> in %s did not resolve to a readable file; the script is skipped ")
 					TEXT("(later scripts still run)"),
@@ -430,6 +507,17 @@ void FVaCuusJsScriptHost::RunCapturedScripts(FVaCuusJsViewContext& View, const F
 	}
 }
 
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+void FVaCuusJsScriptHost::FlushAgentJobs(uint32 ViewId)
+{
+	if (auto* Entry = ViewContexts.Find(ViewId); Entry && Entry->IsValid())
+	{
+		bool bHit = false;
+		DrainJobs(**Entry, MaxJobsPerPump > 0 ? MaxJobsPerPump : 1024, bHit);
+	}
+}
+#endif
+
 void FVaCuusJsScriptHost::PumpFrame(double NowSeconds)
 {
 	// Unconditional, BEFORE the runtime check: this is the deadline base a
@@ -459,7 +547,23 @@ void FVaCuusJsScriptHost::PumpFrame(double NowSeconds)
 		}
 
 		// Phases 1+2 (rAF, timers) in the view's context...
-		Pair.Value->PumpCallbacks(NowSeconds);
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+		if (auto* Sample = VaCuusProfile::CurrentCallbacks(Pair.Key))
+		{
+			const uint64 Timers = Runtime->GetNumTimersFired();
+			const uint64 Raf = Runtime->GetNumRafCallbacksRun();
+			const double Start = FPlatformTime::Seconds();
+			Pair.Value->PumpCallbacks(NowSeconds);
+			Sample->TotalMs += (FPlatformTime::Seconds() - Start) * 1000;
+			++Sample->Samples;
+			Sample->Timers += Runtime->GetNumTimersFired() - Timers;
+			Sample->AnimationFrames += Runtime->GetNumRafCallbacksRun() - Raf;
+		}
+		else
+#endif
+		{
+			Pair.Value->PumpCallbacks(NowSeconds);
+		}
 
 		// ...then phase 3, the job drain, INSIDE the view's segment: a promise
 		// resolved by this view's rAF callback runs its .then in the same pump,
@@ -721,6 +825,7 @@ FVaCuusJsViewContext* FVaCuusJsScriptHost::EnsureViewContext(uint32 ViewId)
 			}
 		}
 
+		NewContext->SetInputDevice(InputDevices.FindRef(ViewId));
 		*Entry = MoveTemp(NewContext);
 	}
 
@@ -801,6 +906,7 @@ void FVaCuusJsScriptHost::Shutdown()
 	}
 	UnresolvedAttributeListeners.Empty();
 	DocumentViews.Empty();
+	InputDevices.Empty();
 
 	// The plugin leaves the bus FIRST: teardown destroys elements (owned
 	// detached subtrees dying with their wrappers), and those destructions need

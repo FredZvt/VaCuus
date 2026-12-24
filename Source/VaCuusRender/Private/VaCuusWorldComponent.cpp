@@ -1,13 +1,17 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "VaCuusWorldComponent.h"
 
 #include "VaCuusDefines.h"
+#include "VaCuusInputEvent.h"
+#include "VaCuusInteractiveSnapshot.h"
+#include "VaCuusPanelScheduler.h"
 #include "VaCuusRmlDocumentHost.h"
 #include "VaCuusSubsystem.h"
 #include "VaCuusView.h"
 #include "VaCuusWorldInputProcessor.h"
 #include "VaCuusWorldSink.h"
+#include "VaCuusWorldTonemap.h"
 #include "VaCuusCoreCompat.h"
 #include "VaCuusWorldSubsystem.h"
 
@@ -50,11 +54,14 @@ public:
 		return reinterpret_cast<size_t>(&UniquePointer);
 	}
 
-	explicit FVaCuusWorldSceneProxy(UVaCuusWorldComponent* InComponent)
+	FVaCuusWorldSceneProxy(UVaCuusWorldComponent* InComponent, const TSharedPtr<FVaCuusWorldTonemap>& Extension)
 		: FPrimitiveSceneProxy(InComponent)
 		, DrawSize(InComponent->GetCurrentDrawSize())
 		, Pivot(InComponent->Pivot)
 		, MaterialInstance(InComponent->GetMaterialInstance())
+		, TonemapExtension(Extension)
+		, Sink(Extension ? InComponent->GetWorldSink() : nullptr)
+		, bTwoSided(InComponent->bTwoSided)
 	{
 		bWillEverBeLit = false;
 		if (MaterialInstance)
@@ -99,6 +106,11 @@ public:
 				continue;
 			}
 
+			if (TonemapExtension && TonemapExtension->Collect(*Views[ViewIndex], ViewportLocalToWorld, DrawSize, Pivot, bTwoSided, Sink))
+			{
+				continue;
+			}
+
 			FDynamicMeshBuilder MeshBuilder(Views[ViewIndex]->GetFeatureLevel());
 
 			VertexIndices[0] = MeshBuilder.AddVertex(-FVector3f(0, U, V), FVector2f(0, 0), FVector3f(0, -1, 0), FVector3f(0, 0, -1), FVector3f(1, 0, 0), FColor::White);
@@ -139,6 +151,9 @@ private:
 	FVector2D Pivot;
 	UMaterialInstanceDynamic* MaterialInstance;
 	FMaterialRelevance MaterialRelevance;
+	TSharedPtr<FVaCuusWorldTonemap> TonemapExtension;
+	TSharedPtr<FVaCuusWorldSink> Sink;
+	bool bTwoSided;
 };
 
 UVaCuusWorldComponent::UVaCuusWorldComponent()
@@ -204,6 +219,11 @@ void UVaCuusWorldComponent::OnRegister()
 		return;
 	}
 
+	SetPanelUpdatePolicy(UpdatePolicy);
+	if (bAfterTonemap)
+	{
+		TonemapExtension = FVaCuusWorldTonemap::Acquire_GameThread();
+	}
 	UpdateRenderTarget();
 	UpdateMaterialInstance();
 
@@ -228,6 +248,7 @@ void UVaCuusWorldComponent::OnRegister()
 
 void UVaCuusWorldComponent::OnUnregister()
 {
+	CancelPanelRays();
 	if (bHoldsInputProcessorRef)
 	{
 		bHoldsInputProcessorRef = false;
@@ -242,13 +263,22 @@ void UVaCuusWorldComponent::OnUnregister()
 		}
 	}
 
+	if (PanelBudget && GetWorld())
+	{
+		if (auto* Scheduler = GetWorld()->GetSubsystem<UVaCuusPanelScheduler>())
+		{
+			Scheduler->Configure(this, false);
+		}
+	}
 	RetireView();
+	PanelBudget.Reset();
 
 	// Dropped so a re-register rebuilds all three from scratch: a NEW sink starts with
 	// an empty destination slot, and only UpdateRenderTarget's create path enqueues
 	// the slot update -- keeping the old RT across the gap would leave the new sink
 	// destination-less at an unchanged size. Render commands still in flight hold
 	// their own refs to the old sink and old resources.
+	TonemapExtension.Reset();
 	Sink.Reset();
 	RenderTarget = nullptr;
 	MaterialInstance = nullptr;
@@ -274,7 +304,8 @@ void UVaCuusWorldComponent::CreateView()
 	// DrawSize UP FRONT, unlike the UMG widget's deliberate zero (its size is a layout
 	// fact it does not have yet, VaCuusUMGWidget.cpp:69-76); ours is a property. The
 	// context is laid out at the real size before the first recorded frame.
-	UVaCuusView* NewView = Subsystem->CreateView(MakeUnique<FVaCuusRmlDocumentHost>(NewSink), CurrentDrawSize);
+	auto Budget = MakeShared<FVaCuusPanelBudget>(GetUniqueID());
+	UVaCuusView* NewView = Subsystem->CreateView(MakeUnique<FVaCuusRmlDocumentHost>(NewSink, Budget), CurrentDrawSize);
 	if (!NewView)
 	{
 		// Logged in detail by the subsystem/module. The sink never touched the RHI.
@@ -284,6 +315,7 @@ void UVaCuusWorldComponent::CreateView()
 	View = NewView;
 	OwningSubsystem = Subsystem;
 	Sink = NewSink;
+	PanelBudget = Budget;
 }
 
 void UVaCuusWorldComponent::RetireView()
@@ -307,6 +339,42 @@ void UVaCuusWorldComponent::RetireView()
 	OwningSubsystem = nullptr;
 }
 
+void UVaCuusWorldComponent::SetPanelUpdatePolicy(const FVaCuusPanelUpdatePolicy& Policy)
+{
+	check(IsInGameThread());
+	UpdatePolicy = Policy;
+	if (PanelBudget && GetWorld())
+	{
+		if (auto* Scheduler = GetWorld()->GetSubsystem<UVaCuusPanelScheduler>())
+		{
+			Scheduler->Configure(this, Policy.bEnabled);
+		}
+		const bool bPanelVisible = IsVisible() && !bHiddenInGame && (!GetOwner() || !GetOwner()->IsHidden());
+		PanelBudget->Rate.store(UVaCuusPanelScheduler::SelectRate(Policy, bPanelVisible, Bounds, {}), std::memory_order_relaxed);
+	}
+}
+
+int32 UVaCuusWorldComponent::GetPanelUpdateRate() const
+{
+	return PanelBudget ? PanelBudget->Rate.load(std::memory_order_relaxed) : 0;
+}
+
+int64 UVaCuusWorldComponent::GetPanelFramesSkipped() const
+{
+	return PanelBudget ? PanelBudget->Skipped.load(std::memory_order_relaxed) : 0;
+}
+
+void UVaCuusWorldComponent::RequestPanelFrame()
+{
+	check(IsInGameThread());
+	if (GetPanelUpdateRate() > 0)
+	{
+		// The UI thread might have drained input already on this pulse. Keep
+		// the next one too so the pointer command and its paint travel together.
+		PanelBudget->BoostFrames.store(2, std::memory_order_relaxed);
+	}
+}
+
 void UVaCuusWorldComponent::SetDrawSize(FIntPoint NewDrawSize)
 {
 	// The same named refusal as OnRegister, for the same reason: nothing heals it.
@@ -323,6 +391,7 @@ void UVaCuusWorldComponent::SetDrawSize(FIntPoint NewDrawSize)
 		// Not registered into a game world yet (or no change): OnRegister applies it.
 		return;
 	}
+	CancelPanelRays();
 	CurrentDrawSize = NewDrawSize;
 
 	// Order matters only in that the RT re-init precedes ITS slot-update enqueue
@@ -338,6 +407,11 @@ void UVaCuusWorldComponent::SetDrawSize(FIntPoint NewDrawSize)
 
 void UVaCuusWorldComponent::SetTwoSided(bool bInTwoSided)
 {
+	if (bTwoSided != bInTwoSided && TonemapExtension)
+	{
+		// In the late pass this flag is part of the proxy snapshot.
+		MarkRenderStateDirty();
+	}
 	bTwoSided = bInTwoSided;
 	if (MaterialInstance)
 	{
@@ -345,6 +419,22 @@ void UVaCuusWorldComponent::SetTwoSided(bool bInTwoSided)
 		// cannot do this any other way at runtime.
 		MaterialInstance->SetScalarParameterValue(TEXT("VaCuusBackfaceOpacity"), bTwoSided ? 1.0f : 0.0f);
 	}
+}
+
+void UVaCuusWorldComponent::SetAfterTonemap(bool bInAfterTonemap)
+{
+	check(IsInGameThread());
+	if (bAfterTonemap == bInAfterTonemap)
+	{
+		return;
+	}
+	bAfterTonemap = bInAfterTonemap;
+	TonemapExtension.Reset();
+	if (bAfterTonemap && Sink)
+	{
+		TonemapExtension = FVaCuusWorldTonemap::Acquire_GameThread();
+	}
+	MarkRenderStateDirty();
 }
 
 void UVaCuusWorldComponent::SetGenerateMips(bool bInGenerateMips)
@@ -364,6 +454,7 @@ void UVaCuusWorldComponent::SetGenerateMips(bool bInGenerateMips)
 
 void UVaCuusWorldComponent::LoadDocument(FString Path)
 {
+	CancelPanelRays();
 	// Kept even without a view, so a load requested before registration is applied by
 	// OnRegister when the view exists.
 	DocumentPath = MoveTemp(Path);
@@ -386,11 +477,86 @@ void UVaCuusWorldComponent::LoadDocument(FString Path)
 
 void UVaCuusWorldComponent::Close()
 {
+	CancelPanelRays();
 	AppliedDocumentPath.Reset();
 	if (View)
 	{
 		View->Close();
 	}
+}
+
+void UVaCuusWorldComponent::CancelPanelRays()
+{
+	check(IsInGameThread());
+	if (View)
+	{
+		for (uint64 Id : ActivePanelRays)
+		{
+			View->SendInput(FVaCuusInputEvent::TouchCancel(Id));
+		}
+	}
+	ActivePanelRays.Reset();
+}
+
+bool UVaCuusWorldComponent::SendPanelRay(EVaCuusRayPhase Phase, FVector Origin, FVector Direction,
+	int32 UserIndex, int32 PointerIndex)
+{
+	check(IsInGameThread());
+	if (!View || !View->IsViewValid() || UserIndex < 0 || PointerIndex < 0)
+	{
+		return false;
+	}
+
+	// Use independent touch contacts so two hands can drag concurrently. Reserve the high
+	// pointer bit for these rays, keeping real screen fingers with the same indices separate.
+	const uint64 Id = FVaCuusInputEvent::MakeTouchId(uint32(UserIndex), uint32(PointerIndex) | 0x80000000u);
+	const bool bPress = Phase == EVaCuusRayPhase::Press;
+	if (bPress == ActivePanelRays.Contains(Id))
+	{
+		// Neither duplicate presses nor a release from another user can finish this gesture.
+		return false;
+	}
+
+	FVector2D Widget;
+	const FTransform& Transform = GetComponentTransform();
+	const bool bCancel = Phase == EVaCuusRayPhase::Cancel;
+	if (bCancel || GetPanelUpdateRate() < 0 || !IsVisible() || bHiddenInGame || (GetOwner() && GetOwner()->IsHidden()) ||
+		View->IsLoadPending() || Origin.ContainsNaN() || Direction.ContainsNaN() ||
+		FVector::DotProduct(GetForwardVector(), Direction) >= 0.0 ||
+		!FVaCuusWorldHitMath::RayToWidget(Transform, Origin, Direction.GetSafeNormal(), CurrentDrawSize, Pivot, Widget) ||
+		Widget.ContainsNaN() || FMath::Abs(Widget.X) >= MAX_int32 || FMath::Abs(Widget.Y) >= MAX_int32)
+	{
+		// Tracking can vanish mid-drag. Never turn the last good sample into a click.
+		if (ActivePanelRays.Remove(Id))
+		{
+			View->SendInput(FVaCuusInputEvent::TouchCancel(Id));
+			RequestPanelFrame();
+		}
+		return bCancel;
+	}
+
+	const FIntPoint Pixel = FVaCuusWorldHitMath::WidgetToPixel(Widget);
+	EVaCuusInputEventKind Kind = EVaCuusInputEventKind::TouchMove;
+	if (bPress)
+	{
+		const auto& Snapshot = View->GetSnapshot();
+		if (Pixel.X < 0 || Pixel.Y < 0 || Pixel.X >= CurrentDrawSize.X || Pixel.Y >= CurrentDrawSize.Y ||
+			Snapshot.ViewSize != CurrentDrawSize || !Snapshot.Contains(Pixel))
+		{
+			return false;
+		}
+		ActivePanelRays.Add(Id);
+		Kind = EVaCuusInputEventKind::TouchStart;
+	}
+	else if (Phase == EVaCuusRayPhase::Release)
+	{
+		ActivePanelRays.Remove(Id);
+		Kind = EVaCuusInputEventKind::TouchEnd;
+	}
+
+	View->SendInput(FVaCuusInputEvent::Touch(Kind, Id, Pixel, FVaCuusModifierState{}));
+	RequestPanelFrame();
+	return true;
 }
 
 FPrimitiveSceneProxy* UVaCuusWorldComponent::CreateSceneProxy()
@@ -402,7 +568,7 @@ FPrimitiveSceneProxy* UVaCuusWorldComponent::CreateSceneProxy()
 	{
 		return nullptr;
 	}
-	return new FVaCuusWorldSceneProxy(this);
+	return new FVaCuusWorldSceneProxy(this, TonemapExtension);
 }
 
 FBoxSphereBounds UVaCuusWorldComponent::CalcBounds(const FTransform& LocalToWorld) const

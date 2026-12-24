@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 using UnrealBuildTool;
 
@@ -22,6 +22,7 @@ public class VaCuus : ModuleRules
 			// (VaCuusInputEvent.h). Engine happens to re-export InputCore, but the
 			// dependency is ours, so it is declared rather than inherited.
 			"InputCore",
+			"EnhancedInput",
 
 			// PUBLIC, not private, and the reason is a header: VaCuusTextureRegistry.h
 			// lives in Public/ and exposes FTextureRHIRef (the stable RHI reference the
@@ -34,6 +35,7 @@ public class VaCuus : ModuleRules
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {
+			"Json",
 			// IPluginManager, for the plugin's own Content/DevUI document root (D19).
 			// Runtime module, so a packaged game resolves the same root.
 			"Projects",
@@ -47,6 +49,7 @@ public class VaCuus : ModuleRules
 			// (the InputCore rule above).
 			"RenderCore",
 
+			"GameplayTags",
 			"VaCuusRml"
 		});
 
@@ -156,7 +159,7 @@ public class VaCuus : ModuleRules
 	 * refused at the probe), and the font list is what RmlUi's FreeType interface loads.
 	 */
 	private static readonly string[] DevUIStagedPatterns = new string[] {
-		"*.rml", "*.rcss", "*.js", "*.mjs", "*.png", "*.jpg", "*.jpeg", "*.svg", "*.json", "*.ttf", "*.otf"
+		"*.rml", "*.rcss", "*.css", "*.js", "*.mjs", "*.png", "*.jpg", "*.jpeg", "*.svg", "*.json", "*.ttf", "*.otf"
 	};
 
 	/**

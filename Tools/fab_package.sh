@@ -30,7 +30,7 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SHA="HEAD"
 OUT=""
-ENGINE="${UE_ROOT:-/w/Unreal/UnrealEngine}"
+ENGINE="${UE_ROOT:-/w/Unreal/UE5.9}"
 FAST=0
 ZIP=0
 KEEP_CLONE=0
@@ -99,6 +99,16 @@ fi
 rm -rf "$CLONE/VaCuus/.git" "$CLONE/VaCuus/.beads"
 echo "  materialised $(find "$CLONE/VaCuus" -type f | wc -l) files"
 
+# UE packages saved by the 5.9 editor cannot be read by older versions. Use
+# the target editor in a content-only project, keeping the exact mount point.
+# Older tags predating the lab have neither graphs nor authoring script.
+if [ -f "$CLONE/VaCuus/Tools/stage_material_lab.sh" ] &&
+   grep -Eq '"MinorVersion"[[:space:]]*:[[:space:]]*[678][[:space:]]*,' "$ENGINE/Engine/Build/Build.version"; then
+	step "1b. author Material Lab with the target editor"
+	bash "$CLONE/VaCuus/Tools/stage_material_lab.sh" "$ENGINE" "$CLONE/lab" || die "Material Lab authoring failed"
+	cp -f "$CLONE"/lab/M_Lab_*.uasset "$CLONE/VaCuus/Content/Materials/" || die "Material Lab staging failed"
+fi
+
 # --------------------------------------------------------- 2. the clone is fit to package
 step "2. preconditions on the clone"
 fail=0
@@ -129,6 +139,7 @@ check "no Binaries"          '[ ! -d "$CLONE/VaCuus/Binaries" ]'
 check "no Intermediate"      '[ ! -d "$CLONE/VaCuus/Intermediate" ]'
 check "descriptor present"   '[ -f "$CLONE/VaCuus/VaCuus.uplugin" ]'
 check "agents-root source"   '[ -f "$CLONE/VaCuus/docs/buyer/agents-root.md" ]'
+check "MIT license" '[ "$(head -n1 "$CLONE/VaCuus/LICENSE.md")" = "MIT License" ]'
 check "third-party notices"  '[ -f "$CLONE/VaCuus/THIRD-PARTY-NOTICES.md" ]'
 
 # THE DESCRIPTOR IS WHAT A BUYER READS IN Edit -> Plugins, and it shipped for three
@@ -191,11 +202,14 @@ echo "  wrote AGENTS.md ($(wc -l < "$OUT/AGENTS.md") lines)"
 # that no scan had ever looked at. It records provenance only: whether the gates passed is
 # the gates' output to state, not this file's to claim about itself.
 step "5. manifest"
+# The public manifest should identify the engine without disclosing a local SDK path.
+STAMP="$(sed -n 's/.*"EngineVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$OUT/VaCuus.uplugin")"
+[ -n "$STAMP" ] || die "BuildPlugin omitted the engine stamp"
 {
 	echo "VaCuus Fab package"
 	echo "commit:        $RESOLVED_SHA"
 	echo "built:         $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-	echo "engine:        $ENGINE"
+	echo "engine:        Unreal Engine $STAMP"
 	echo "mode:          $([ "$FAST" = 1 ] && echo 'fast (filter only)' || echo 'full (-StrictIncludes)')"
 	echo "files:         $(find "$OUT" -type f | wc -l)"
 } > "$OUT/PACKAGE-MANIFEST.txt"

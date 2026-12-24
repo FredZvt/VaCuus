@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -30,14 +30,14 @@ BEGIN_SHADER_PARAMETER_STRUCT(FVaCuusUIShaderParameters, )
 	 * ENGINE-TEXTURE READ MODES (spec 2026-08-22 §4). Both are 0 for every draw of a
 	 * VaCuus-owned texture, which is what makes the ordinary path free.
 	 *
-	 * TextureEncoding: 0 = Raw (the sampler already yields display-encoded values, which is
+	 * TextureEncoding: 2 = glyph MSDF, 0 = Raw (the sampler already yields display-encoded values, which is
 	 * true of our own PF_R8G8B8A8-without-sRGB uploads), 1 = EncodeFromLinear (the sampler
 	 * decoded an _SRGB format, or the format is float and the content is linear -- either
 	 * way the pipeline's sRGB-encoded RT contract needs the curve re-applied).
 	 *
 	 * TextureAlphaMode: 0 = Premultiplied (the RmlUi contract), 1 = Opaque (force A to 1 --
 	 * a SceneCapture render target usually carries A = 0, which the premultiplied blend
-	 * would render fully invisible), 2 = Straight (an imported texture asset's alpha).
+	 * would render fully invisible), 2 = Straight, 3 = SceneCapture (inverse opacity).
 	 */
 	SHADER_PARAMETER(uint32, TextureEncoding)
 	SHADER_PARAMETER(uint32, TextureAlphaMode)
@@ -255,6 +255,9 @@ public:
 		SHADER_PARAMETER(FVector2f, GradientP)
 		SHADER_PARAMETER(FVector2f, GradientV)
 		SHADER_PARAMETER(FVector2f, BuiltinDimensions)
+		SHADER_PARAMETER(FVector4f, BoxRadii)
+		SHADER_PARAMETER(FVector4f, BoxStroke)
+		SHADER_PARAMETER(float, BoxThickness)
 		SHADER_PARAMETER(int32, NumStops)
 		SHADER_PARAMETER_ARRAY(FVector4f, StopColors, [16])
 		SHADER_PARAMETER_ARRAY(FVector4f, StopPositions, [4])

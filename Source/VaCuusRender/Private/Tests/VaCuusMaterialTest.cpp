@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "Misc/AutomationTest.h"
 
@@ -6,6 +6,7 @@
 #include "VaCuusCommandBuffer.h"
 #include "VaCuusDocumentHost.h"
 #include "VaCuusEngine.h"
+#include "VaCuusGlassDistiller.h"
 #include "VaCuusRecordingRenderInterface.h"
 #include "VaCuusStyleSet.h"
 #include "VaCuusTestDocumentHost.h"
@@ -258,7 +259,7 @@ bool FVaCuusMaterialDecoratorTest::RunTest(const FString& Parameters)
  * asserted as DELTAS from whatever the process counter already reads — the registry is
  * process-wide and deliberately never resets (regression is the checkf'd bug).
  */
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusMaterialMaskIdleTest, "VaCuus.Render.Decorator.MaterialMaskNeverDraws",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusMaterialMaskTest, "VaCuus.Render.Decorator.MaterialMaskDraws",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusStyleSetTest, "VaCuus.Render.Decorator.StyleSet",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -511,27 +512,9 @@ bool FVaCuusStyleSetTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-/**
- * A MATERIAL THAT IS COMPILED AND NEVER DRAWN MUST NOT HOLD THE VIEW OPEN (bead VaCuus-kxa).
- *
- * The freeze remedy above forces a publish per engine frame while a material is live, because a
- * material's pixels change with nothing in the command stream to show for it. "Live" used to mean
- * COMPILED AND NOT RELEASED, and the header said that was affordable "because a decorator that is
- * not drawn is usually not compiled either".
- *
- * `mask-image: shader(<key>)` is the case that broke the premise. The mask decorator's data is
- * built -- and its material compiled -- at GenerateElementData (DecoratorShader.cpp:27-35), and
- * then RmlUi draws it into a layer it wants back as a filter. This renderer refuses that capture
- * and TAKES THE DRAWS BACK (DiscardDrawsInTopLayer). So the shader is compiled, never reaches the
- * screen, and under the old rule kept the view replaying at engine rate forever for pixels nothing
- * composites. bMaterialLive now reads MaterialShadersDrawnThisFrame.
- *
- * The controls are what stop this passing for the wrong reason: the refusal has to have run, the
- * material has to have been COMPILED (or the old predicate would not have fired either), and the
- * same material drawn normally has to still force the republish -- otherwise this would be
- * indistinguishable from having broken the remedy.
- */
-bool FVaCuusMaterialMaskIdleTest::RunTest(const FString& Parameters)
+// A material can animate a mask without changing the command stream. The mask draw
+// has to participate in the same forced republish policy as a regular decorator.
+bool FVaCuusMaterialMaskTest::RunTest(const FString& Parameters)
 {
 	using namespace VaCuusMaterialTest;
 
@@ -589,10 +572,6 @@ bool FVaCuusMaterialMaskIdleTest::RunTest(const FString& Parameters)
 		Rml::RemoveContext(ContextName);
 	};
 
-	// The refusal logs once per recorder, and it is the point of the fixture.
-	AddExpectedMessagePlain(TEXT("SaveLayerAsMaskImage"), ELogVerbosity::Warning,
-		EAutomationExpectedMessageFlags::Contains, 1);
-
 	static const TCHAR* Masked =
 		TEXT("<rml><head><style>")
 		TEXT("body{display:block;width:100%;height:100%;}")
@@ -614,8 +593,6 @@ bool FVaCuusMaterialMaskIdleTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	// CONTROL 1: the material really was compiled. Without this the idle assertion below would
-	// also hold for a fixture where the style key never resolved.
 	FVaCuusShaderHandle MaterialHandle = 0;
 	for (const TPair<FVaCuusShaderHandle, FVaCuusShaderDesc>& Pair : First->NewShaders)
 	{
@@ -624,33 +601,28 @@ bool FVaCuusMaterialMaskIdleTest::RunTest(const FString& Parameters)
 			MaterialHandle = Pair.Key;
 		}
 	}
-	if (!TestTrue(TEXT("the mask's material compiled -- the old predicate would have fired"), MaterialHandle != 0))
+	if (!TestTrue(TEXT("the mask's material compiled"), MaterialHandle != 0))
 	{
 		return false;
 	}
 
-	// CONTROL 2: the refusal ran, and took the draw with it.
-	TestTrue(TEXT("the mask capture was refused"), Recorder.GetUnsupportedTally().SaveLayerAsMaskImageCalls > 0);
 	int32 MaterialDraws = 0;
+	bool bCapturedMask = false;
 	for (const FVaCuusCommand& Command : First->Commands)
 	{
 		MaterialDraws += (Command.Type == EVaCuusCommandType::DrawShader && Command.Shader == MaterialHandle) ? 1 : 0;
+		bCapturedMask |= Command.Type == EVaCuusCommandType::PopLayer && (Command.Texture & VaCuusMaskFilterBit) != 0;
 	}
-	TestEqual(TEXT("and no DrawShader for it survived into the buffer"), MaterialDraws, 0);
-
-	// THE ASSERTION. Four engine frames of identical content: a material that never reaches the
-	// screen must not reopen the idle gate. Before this bead every one of these published.
-	const uint64 SkippedBefore = Recorder.GetNumFramesSkipped();
+	TestTrue(TEXT("the mask layer was captured"), bCapturedMask);
+	TestEqual(TEXT("the material draws into the mask"), MaterialDraws, 1);
 	for (int32 Frame = 0; Frame < 4; ++Frame)
 	{
 		++GFrameCounter;
-		TestNull(TEXT("a compiled-but-never-drawn material leaves the idle gate in charge"),
+		TestNotNull(TEXT("an animated material mask republishes each engine frame"),
 			RecordContextFrame(Recorder, Context).Get());
 	}
-	TestEqual(TEXT("all four were withheld"), int32(Recorder.GetNumFramesSkipped() - SkippedBefore), 4);
 
-	// CONTROL 3, and the one that stops this from passing by having broken the remedy: the SAME
-	// material, drawn the ordinary way, still forces a publish on the next engine frame.
+	// The same material drawn as a regular decorator should republish too.
 	Document->Close();
 	RecordContextFrame(Recorder, Context);
 
@@ -710,6 +682,78 @@ bool FVaCuusStyleSetTeardownFlushTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("flushing an empty park list is a no-op"),
 		FVaCuusStyleRegistry::GetNumPendingReleases_GameThread(), 0);
 
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusMaterialFilterTest, "VaCuus.Render.Decorator.MaterialLayers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVaCuusMaterialFilterTest::RunTest(const FString& Parameters)
+{
+	using namespace VaCuusMaterialTest;
+	FVaCuusEngine& Engine = FVaCuusEngine::Get();
+	if (!TestFalse(TEXT("Exclusive RmlUi owner"), Engine.IsInitialized())) return false;
+	TStrongObjectPtr<UVaCuusStyleSet> Set(MakeStyleSet(TEXT("fixed"), GTranslucentPath));
+	if (!Set.IsValid()) return false;
+	Set->StaticMaterials.Add(TEXT("fixed"));
+	Set->Materials.Add(TEXT("animated"), Set->Materials.FindRef(TEXT("fixed")));
+	ON_SCOPE_EXIT
+	{
+		FVaCuusStyleRegistry::UnregisterStyleSet(Set.Get());
+		FVaCuusStyleRegistry::InstallSnapshot(FVaCuusStyleRegistry::GetSnapshot_GameThread());
+		FlushRenderingCommands();
+		FVaCuusStyleRegistry::TickDeferredReleases_GameThread();
+	};
+	if (!TestEqual(TEXT("Register both policies"), FVaCuusStyleRegistry::RegisterStyleSet(Set.Get()), 2)) return false;
+	const auto Snapshot = FVaCuusStyleRegistry::GetSnapshot_GameThread();
+	FVaCuusStyleRegistry::InstallSnapshot(Snapshot);
+	const uint64 Id = Snapshot->KeyToId.FindChecked(TEXT("fixed"));
+	if (!Engine.Initialize()) return false;
+	ON_SCOPE_EXIT { Engine.Shutdown(); };
+	FVaCuusRecordingRenderInterface Recorder;
+	Rml::Context* Context = Rml::CreateContext("mat_layers", {800, 600}, &Recorder);
+	if (!TestNotNull(TEXT("Context"), Context)) return false;
+	ON_SCOPE_EXIT { Rml::RemoveContext("mat_layers"); };
+	auto* Document = Context->LoadDocumentFromMemory(
+		"<rml><head><style>body{display:block;width:100%;height:100%;}"
+		"div{display:block;width:100px;height:60px;background-color:#3080a0;}"
+		"#card{decorator:shader(fixed);filter:material(fixed);}"
+		"#frame{decorator:material-box(fixed,32dp,0.5);}"
+		"#scene{backdrop-filter:material(animated) blur(4px) material(fixed);}"
+		"</style></head><body><div id='card'><div/></div><div id='frame'/><div id='scene'/></body></rml>",
+		"vacuus://mat_layers.rml");
+	if (!TestNotNull(TEXT("Test document loads"), Document)) return false;
+	Document->Show();
+	const auto First = RecordContextFrame(Recorder, Context);
+	if (!TestNotNull(TEXT("Initial publish"), First.Get())) return false;
+	TestEqual(TEXT("Compiled both decorators"), First->NewShaders.Num(), 2);
+	TestEqual(TEXT("Compiled foreground and ordered backdrop filters"), First->NewFilters.Num(), 4);
+	FVaCuusGlassDistiller Glass;
+	Glass.Distill(*First);
+	if (!TestEqual(TEXT("One scene backdrop"), Glass.GetEntries().Num(), 1)) return false;
+	const auto& Chain = Glass.GetEntries()[0].MaterialChain;
+	if (!TestEqual(TEXT("Preserve filter order"), Chain.Num(), 3)) return false;
+	TestEqual(TEXT("First material resolved"), Chain[0].MaterialId, Snapshot->KeyToId.FindChecked(TEXT("animated")));
+	TestEqual(TEXT("Middle blur"), Chain[1].Sigma, 4.f);
+	TestEqual(TEXT("Last material resolved"), Chain[2].MaterialId, Id);
+	++GFrameCounter;
+	TestNull(TEXT("Fixed UI and separate live scene can reuse the view RT"), RecordContextFrame(Recorder, Context).Get());
+	TestTrue(TEXT("No new UI frame needed for the scene"), Recorder.CanSleep());
+
+	Document->GetElementById("card")->SetProperty("filter", "material(animated)");
+	TestNotNull(TEXT("Recompiled foreground filter"), RecordContextFrame(Recorder, Context).Get());
+	++GFrameCounter;
+	TestNotNull(TEXT("Time-driven foreground filter repaints"), RecordContextFrame(Recorder, Context).Get());
+	TestFalse(TEXT("Do not freeze animated groups"), Recorder.CanSleep());
+	Document->GetElementById("card")->SetProperty("filter", "material(fixed)");
+	Document->GetElementById("scene")->SetProperty("backdrop-filter", "material(fixed)");
+	const auto Updated = RecordContextFrame(Recorder, Context);
+	if (!TestNotNull(TEXT("Changed backdrop"), Updated.Get())) return false;
+	Glass.Distill(*Updated);
+	TestEqual(TEXT("Material-only backdrop retained"), Glass.GetEntries().Num(), 1);
+	++GFrameCounter;
+	TestNull(TEXT("Can sleep again"), RecordContextFrame(Recorder, Context).Get());
 	return true;
 }
 

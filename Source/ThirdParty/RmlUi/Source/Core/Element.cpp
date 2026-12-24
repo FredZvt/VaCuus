@@ -287,6 +287,16 @@ const StyleSheet* Element::GetStyleSheet() const
 	return nullptr;
 }
 
+uint64_t Element::GetAccessibleId() const
+{
+	// An id in markup can reappear after reload, as can an allocator address.
+	// Only the UI thread touches elements. Keep the sequence across document loads.
+	static uint64_t next_id = 1;
+	if (!meta->accessible_id)
+		meta->accessible_id = next_id++;
+	return meta->accessible_id;
+}
+
 String Element::GetAddress(bool include_pseudo_classes, bool include_parents) const
 {
 	// Add the tag name onto the address.
@@ -522,7 +532,13 @@ RenderBox Element::GetRenderBox(BoxArea fill_area, int index)
 	case BoxArea::Auto: RMLUI_ERROR;
 	}
 
-	return RenderBox{inner_size, box.offset, edge_sizes, meta->computed_values.border_radius()};
+	const auto& style = meta->computed_values;
+	if (style.has_relative_radius())
+	{
+		const Vector2f size = (fill_area == BoxArea::Border ? inner_size : box.padding_size + box.box.GetFrameSize(BoxArea::Border));
+		return RenderBox{inner_size, box.offset, edge_sizes, style.border_radius(&size)};
+	}
+	return RenderBox{inner_size, box.offset, edge_sizes, style.border_radius()};
 }
 
 int Element::GetNumBoxes()
@@ -1961,7 +1977,8 @@ void Element::OnPropertyChange(const PropertyIdSet& changed_properties)
 
 	const bool font_changed = (changed_properties.Contains(PropertyId::FontFamily) || changed_properties.Contains(PropertyId::FontStyle) ||
 		changed_properties.Contains(PropertyId::FontWeight) || changed_properties.Contains(PropertyId::FontSize) ||
-		changed_properties.Contains(PropertyId::FontKerning) || changed_properties.Contains(PropertyId::LetterSpacing));
+		changed_properties.Contains(PropertyId::FontKerning) || changed_properties.Contains(PropertyId::FontRendering) ||
+		changed_properties.Contains(PropertyId::LetterSpacing));
 
 	// Dirty the effects data when their visual looks may have changed.
 	if (border_radius_changed ||                            //
@@ -2428,7 +2445,8 @@ void Element::BuildLocalStackingContext()
 
 void Element::AddChildrenToStackingContext(Vector<StackingContextChild>& stacking_children)
 {
-	bool is_flex_container = (GetDisplay() == Style::Display::Flex);
+	const bool is_flex_container = (GetDisplay() == Style::Display::Flex || GetDisplay() == Style::Display::Grid ||
+		GetDisplay() == Style::Display::InlineGrid);
 	const int num_children = (int)children.size();
 	for (int i = 0; i < num_children; ++i)
 	{
@@ -2491,6 +2509,7 @@ void Element::AddToStackingContext(Vector<StackingContextChild>& stacking_childr
 		case Display::Block:
 		case Display::FlowRoot:
 		case Display::Table:
+		case Display::Grid:
 		case Display::Flex:
 			order = RenderOrder::Block;
 			render_as_atomic_unit = (display == Display::Table || is_flex_item);
@@ -2498,6 +2517,7 @@ void Element::AddToStackingContext(Vector<StackingContextChild>& stacking_childr
 
 		case Display::Inline:
 		case Display::InlineBlock:
+		case Display::InlineGrid:
 		case Display::InlineFlex:
 		case Display::InlineTable:
 			order = RenderOrder::Inline;
@@ -2966,15 +2986,8 @@ void Element::UpdateTransformState()
 			have_perspective = true;
 
 			// Compute the vanishing point from the perspective origin
-			if (computed.perspective_origin_x().type == Style::PerspectiveOrigin::Percentage)
-				vanish.x = pos.x + computed.perspective_origin_x().value * 0.01f * size.x;
-			else
-				vanish.x = pos.x + computed.perspective_origin_x().value;
-
-			if (computed.perspective_origin_y().type == Style::PerspectiveOrigin::Percentage)
-				vanish.y = pos.y + computed.perspective_origin_y().value * 0.01f * size.y;
-			else
-				vanish.y = pos.y + computed.perspective_origin_y().value;
+			vanish.x = pos.x + ResolveValue(computed.perspective_origin_x(), size.x);
+			vanish.y = pos.y + ResolveValue(computed.perspective_origin_y(), size.y);
 		}
 
 		if (have_perspective)
@@ -3024,19 +3037,8 @@ void Element::UpdateTransformState()
 			if (have_transform)
 			{
 				// Compute the transform origin
-				Vector3f transform_origin(pos.x + size.x * 0.5f, pos.y + size.y * 0.5f, 0);
-
-				if (computed.transform_origin_x().type == Style::TransformOrigin::Percentage)
-					transform_origin.x = pos.x + computed.transform_origin_x().value * size.x * 0.01f;
-				else
-					transform_origin.x = pos.x + computed.transform_origin_x().value;
-
-				if (computed.transform_origin_y().type == Style::TransformOrigin::Percentage)
-					transform_origin.y = pos.y + computed.transform_origin_y().value * size.y * 0.01f;
-				else
-					transform_origin.y = pos.y + computed.transform_origin_y().value;
-
-				transform_origin.z = computed.transform_origin_z();
+				const Vector3f transform_origin(pos.x + ResolveValue(computed.transform_origin_x(), size.x),
+					pos.y + ResolveValue(computed.transform_origin_y(), size.y), computed.transform_origin_z());
 
 				// Make the transformation apply relative to the transform origin
 				transform = Matrix4f::Translate(transform_origin) * transform * Matrix4f::Translate(-transform_origin);

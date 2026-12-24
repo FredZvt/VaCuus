@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -22,6 +22,10 @@
  */
 namespace VaCuusGameBridge
 {
+/** UI thread. Resolves against the immutable allowlist before enqueueing the stable id. */
+VACUUS_API bool EnqueueMaterialParameter(uint32 ViewId, const FString& Key, const FString& Parameter,
+	bool bVector, const FLinearColor& Value);
+
 /**
  * `vacuus.emit(name, payload)`: queues one game event for ViewId -- same bounded queue
  * as the write router (spec 3.10), no model. Surfaces on the game thread as

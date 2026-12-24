@@ -1,4 +1,5 @@
 #include "ElementStyle.h"
+#include "StyleDeclarationHint.h"
 #include "../../Include/RmlUi/Core/ComputedValues.h"
 #include "../../Include/RmlUi/Core/Context.h"
 #include "../../Include/RmlUi/Core/Core.h"
@@ -307,8 +308,9 @@ const Property* ElementStyle::ResolveVariables(const PropertySources& sources, c
 
 	if (!property_definition->ParseValue(property_storage, substitution_result))
 	{
-		Log::Message(Log::LT_ERROR, "Invalid substitution, property '%s' has invalid value: %s", StyleSheetSpecification::GetPropertyName(id).c_str(),
-			substitution_result.c_str());
+		const auto& name = StyleSheetSpecification::GetPropertyName(id);
+		Log::Message(Log::LT_ERROR, "Invalid substitution, property '%s' has invalid value: %s.%s", name.c_str(),
+			substitution_result.c_str(), StyleDeclarationHint(name, substitution_result));
 		return nullptr;
 	}
 	return &property_storage;
@@ -884,7 +886,8 @@ void ElementStyle::DirtyPropertiesWithUnits(Units units)
 		auto name_property_pair = *it;
 		PropertyId id = name_property_pair.first;
 		const Property& property = name_property_pair.second;
-		if (Any(property.unit & units))
+		if (Any(property.unit & units) || property.unit == Unit::CALC || property.unit == Unit::TRANSFORM || property.unit == Unit::VAR_EXPRESSION ||
+			property.unit == Unit::SHORTHAND_PLACEHOLDER || (id >= PropertyId::GridTemplateColumns && id <= PropertyId::GridAutoRows))
 			DirtyProperty(id);
 	}
 }
@@ -983,6 +986,15 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 	SmallUnorderedSet<String> variable_dependencies;
 	bool dirty_em_properties = false;
 
+	// Font metrics run before the general dependency walk. Resolve a variable-driven
+	// size here so sibling em values and descendant line heights see the new metrics.
+	if (!dirty_variables.empty())
+	{
+		for (PropertyId id : {PropertyId::FontSize, PropertyId::LineHeight})
+			if (const auto* p = GetLocalProperty(id); p && p->unit == Unit::VAR_EXPRESSION)
+				dirty_properties.Insert(id);
+	}
+
 	// Always do font-size first if dirty, because of em-relative values
 	if (dirty_properties.Contains(PropertyId::FontSize))
 	{
@@ -991,7 +1003,7 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 			variable_dependencies.clear();
 			property = ResolveVariables(PropertyId::FontSize, property, variable_dependencies, property_storage);
 			if (property)
-				values.font_size(ComputeFontsize(property->GetNumericValue(), values, parent_values, document_values, dp_ratio, vp_dimensions));
+				values.font_size(ComputeFontsize(property, values, parent_values, document_values, dp_ratio, vp_dimensions));
 		}
 		else if (parent_values)
 			values.font_size(parent_values->font_size());
@@ -1056,7 +1068,8 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 				dirty_properties.Insert(id);
 		}
 
-		if (dirty_em_properties && property->unit == Unit::EM)
+		if (dirty_em_properties && (property->unit == Unit::EM || property->unit == Unit::CALC || property->unit == Unit::TRANSFORM ||
+			(id >= PropertyId::GridTemplateColumns && id <= PropertyId::GridAutoRows)))
 			dirty_properties.Insert(id);
 
 		ComputeValue(values, dp_ratio, vp_dimensions, font_size, document_font_size, dirty_font_face_handle, id, property);
@@ -1154,18 +1167,18 @@ void ElementStyle::ComputeValue(Style::ComputedValues& values, float dp_ratio, V
 		break;
 
 	case PropertyId::BorderTopWidth:
-		values.border_top_width(ComputeBorderWidth(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions)));
+		values.border_top_width(ComputeBorderWidth(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value));
 		break;
 	case PropertyId::BorderRightWidth:
 		values.border_right_width(
-			ComputeBorderWidth(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions)));
+			ComputeBorderWidth(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value));
 		break;
 	case PropertyId::BorderBottomWidth:
 		values.border_bottom_width(
-			ComputeBorderWidth(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions)));
+			ComputeBorderWidth(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value));
 		break;
 	case PropertyId::BorderLeftWidth:
-		values.border_left_width(ComputeBorderWidth(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions)));
+		values.border_left_width(ComputeBorderWidth(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value));
 		break;
 
 	case PropertyId::BorderTopColor:
@@ -1182,16 +1195,16 @@ void ElementStyle::ComputeValue(Style::ComputedValues& values, float dp_ratio, V
 		break;
 
 	case PropertyId::BorderTopLeftRadius:
-		values.border_top_left_radius(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+		values.border_top_left_radius(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions));
 		break;
 	case PropertyId::BorderTopRightRadius:
-		values.border_top_right_radius(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+		values.border_top_right_radius(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions));
 		break;
 	case PropertyId::BorderBottomRightRadius:
-		values.border_bottom_right_radius(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+		values.border_bottom_right_radius(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions));
 		break;
 	case PropertyId::BorderBottomLeftRadius:
-		values.border_bottom_left_radius(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+		values.border_bottom_left_radius(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions));
 		break;
 
 	case PropertyId::Display:
@@ -1300,12 +1313,15 @@ void ElementStyle::ComputeValue(Style::ComputedValues& values, float dp_ratio, V
 		// (font-size computed above)
 		dirty_font_face_handle = true;
 		break;
+	case PropertyId::FontRendering:
+		values.font_rendering((FontRendering)p->Get<int>());
+		break;
 	case PropertyId::FontKerning:
 		values.font_kerning((FontKerning)p->Get<int>());
 		dirty_font_face_handle = true;
 		break;
 	case PropertyId::LetterSpacing:
-		values.has_letter_spacing(p->unit != Unit::KEYWORD);
+		values.letter_spacing(p->unit == Unit::KEYWORD ? 0.f : ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value);
 		dirty_font_face_handle = true;
 		break;
 
@@ -1342,7 +1358,7 @@ void ElementStyle::ComputeValue(Style::ComputedValues& values, float dp_ratio, V
 		values.focus((Focus)p->Get<int>());
 		break;
 	case PropertyId::ScrollbarMargin:
-		values.scrollbar_margin(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+		values.scrollbar_margin(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value);
 		break;
 	case PropertyId::OverscrollBehavior:
 		values.overscroll_behavior((OverscrollBehavior)p->Get<int>());
@@ -1355,7 +1371,7 @@ void ElementStyle::ComputeValue(Style::ComputedValues& values, float dp_ratio, V
 		break;
 
 	case PropertyId::Perspective:
-		values.perspective(p->unit == Unit::KEYWORD ? 0.f : ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+		values.perspective(p->unit == Unit::KEYWORD ? 0.f : ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value);
 		values.has_local_perspective(values.perspective() > 0.f);
 		break;
 	case PropertyId::PerspectiveOriginX:
@@ -1375,7 +1391,7 @@ void ElementStyle::ComputeValue(Style::ComputedValues& values, float dp_ratio, V
 		values.transform_origin_y(ComputeOrigin(p, font_size, document_font_size, dp_ratio, vp_dimensions));
 		break;
 	case PropertyId::TransformOriginZ:
-		values.transform_origin_z(ComputeLength(p->GetNumericValue(), font_size, document_font_size, dp_ratio, vp_dimensions));
+		values.transform_origin_z(ComputeLengthPercentage(p, font_size, document_font_size, dp_ratio, vp_dimensions).value);
 		break;
 
 	case PropertyId::Decorator:
@@ -1420,6 +1436,18 @@ void ElementStyle::ComputeValue(Style::ComputedValues& values, float dp_ratio, V
 	case PropertyId::FlexShrink:
 	case PropertyId::FlexWrap:
 	case PropertyId::JustifyContent:
+	case PropertyId::GridTemplateColumns:
+	case PropertyId::GridTemplateRows:
+	case PropertyId::GridAutoColumns:
+	case PropertyId::GridAutoRows:
+	case PropertyId::GridColumnStart:
+	case PropertyId::GridColumnEnd:
+	case PropertyId::GridRowStart:
+	case PropertyId::GridRowEnd:
+	case PropertyId::GridTemplateAreas:
+	case PropertyId::GridAutoFlow:
+	case PropertyId::JustifyItems:
+	case PropertyId::JustifySelf:
 		break;
 	// Navigation properties. Must be manually retrieved with 'GetProperty()'.
 	case PropertyId::NavUp:

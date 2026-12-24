@@ -1,8 +1,12 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
+#if defined(VACUUS_STANDALONE)
+#define VACUUS_API
+#else
 #include "CoreMinimal.h"
+#endif
 
 #include <RmlUi/Core/Mesh.h>
 #include <RmlUi/Core/NumericValue.h>

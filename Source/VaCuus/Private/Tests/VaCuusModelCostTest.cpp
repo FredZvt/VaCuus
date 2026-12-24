@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "Misc/AutomationTest.h"
 
@@ -116,7 +116,7 @@ public:
 		// and before Update(), so the re-evaluation it triggers is paid inside the next bracket
 		// rather than in this one.
 		const double BeforeApply = FPlatformTime::Seconds();
-		Model->ApplyPendingUpdate();
+		Model->ApplyForDataPhase();
 		const double AfterApply = FPlatformTime::Seconds();
 
 		Context->Update();
@@ -678,7 +678,7 @@ public:
 		// makes, at the same point in the frame: before Update(), so the re-evaluation a
 		// dirtied variable causes is paid inside the next bracket rather than this one.
 		const double BeforeApply = FPlatformTime::Seconds();
-		Model->ApplyPendingUpdate();
+		Model->ApplyForDataPhase();
 		const double AfterApply = FPlatformTime::Seconds();
 
 		Context->Update();

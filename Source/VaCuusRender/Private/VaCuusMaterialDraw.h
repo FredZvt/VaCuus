@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -118,6 +118,8 @@ public:
 	FVaCuusMaterialPS(const ShaderMetaType::CompiledShaderInitializerType& Initializer)
 		: FMaterialShader(Initializer)
 	{
+		LayerInput.Bind(Initializer.ParameterMap, TEXT("VaCuusLayerInput"));
+		LayerKind.Bind(Initializer.ParameterMap, TEXT("VaCuusLayerKind"));
 	}
 
 	static bool ShouldCompilePermutation(const FMaterialShaderPermutationParameters& Parameters)
@@ -130,15 +132,16 @@ public:
 		FMaterialShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
 	}
 
-	/**
-	 * The pixel stage binds nothing of its own beyond the material: the texture-coordinate
-	 * slots arrive as interpolants from the vertex stage (VaCuusMaterial.usf, FVaCuusInterpolants),
-	 * which is where the paint-box size and the customized-UV pass live.
-	 */
 	void SetParameters(FRHIBatchedShaderParameters& BatchedParameters,
 		const TUniformBufferRef<FViewUniformShaderParameters>& ViewUniformBuffer,
-		const FMaterialRenderProxy* MaterialRenderProxy, const FMaterial& Material)
+		const FMaterialRenderProxy* MaterialRenderProxy, const FMaterial& Material,
+		FRHITexture* Input, uint32 InputKind)
 	{
+		if (LayerInput.IsBound())
+		{
+			SetTextureParameter(BatchedParameters, LayerInput, Input);
+		}
+		SetShaderValue(BatchedParameters, LayerKind, InputKind);
 		SetUniformBufferParameter(BatchedParameters, GetUniformBufferParameter<FViewUniformShaderParameters>(), ViewUniformBuffer);
 		// The FSceneView-free, batched-parameters overload with null Scene — an
 		// explicitly handled input (ShaderBaseClasses.cpp:264: feature level falls back
@@ -147,10 +150,17 @@ public:
 		// unconfirmed (VaCuusEngineCompat.h hotspot 3, M6 spec §2(f)).
 		VaCuusCompat::SetMaterialShaderParameters_NullScene(*this, BatchedParameters, MaterialRenderProxy, Material);
 	}
+
+private:
+	LAYOUT_FIELD(FShaderResourceParameter, LayerInput);
+	LAYOUT_FIELD(FShaderParameter, LayerKind);
 };
 
 namespace VaCuusMaterialDraw
 {
+/** A synthetic view with a full-size viewport for scene-independent UI passes. */
+TUniformBufferRef<FViewUniformShaderParameters> CreateViewUniformBuffer(FIntPoint RTSize, const FMatrix44f& Projection);
+
 /**
  * Per-replay-pass state the material path keeps on the caller's stack: the synthetic
  * view uniform buffer, built LAZILY by the first material draw of the pass (a pass with
@@ -221,7 +231,11 @@ bool IsForcedRepublishEnabled();
 bool DrawMaterial_RenderThread(FRHICommandList& RHICmdList, FPassState& PassState, FIntPoint RTSize,
 	const FMatrix44f& DrawMatrix, const FVaCuusShaderDesc& Desc,
 	FRHIBuffer* VertexBuffer, FRHIBuffer* IndexBuffer, int32 NumVertices, int32 NumIndices,
-	FRHIDepthStencilState* DepthStencilState, uint32 StencilRef);
+	FRHIDepthStencilState* DepthStencilState, uint32 StencilRef,
+	FRHITexture* Input = nullptr, uint32 InputKind = 0);
+
+/** Draw the previous layer as straight linear VertexColor in a User Interface material. */
+bool Filter_RenderThread(FRHICommandList& Cmd, FIntPoint Size, uint64 MaterialId, FRHITexture* Source, bool bBackdrop);
 
 /**
  * RENDER THREAD, at registration (the style registry's pre-warm hook, Task 5b.2): run

@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "VaCuusSystemInterface.h"
 
@@ -9,6 +9,24 @@
 #include "VaCuusUIThread.h"
 
 #include "HAL/PlatformTime.h"
+#include "VaCuusTestClock.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include <atomic>
+
+namespace VaCuusTestClock
+{
+	static std::atomic<int32> PreviewTick{-1};
+
+	bool IsStepping() { return PreviewTick.load() >= 0; }
+
+	void SetPreviewTick(int32 Tick)
+	{
+		check(IsInGameThread());
+		PreviewTick.store(Tick);
+	}
+}
+#endif
 
 namespace
 {
@@ -62,6 +80,10 @@ FVaCuusSystemInterface::FVaCuusSystemInterface()
 
 double FVaCuusSystemInterface::GetElapsedTime()
 {
+#if WITH_DEV_AUTOMATION_TESTS
+	const int32 Tick = VaCuusTestClock::PreviewTick.load();
+	if (Tick >= 0) return double(Tick) / 60.0;
+#endif
 	return FPlatformTime::Seconds() - StartTime;
 }
 

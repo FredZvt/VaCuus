@@ -1,10 +1,11 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "VaCuusView.h"
 
 #include "VaCuusBoundModel.h"
 #include "VaCuusDefines.h"
 #include "VaCuusInputEvent.h"
+#include "VaCuusInputProfile.h"
 #include "VaCuusStats.h"
 #include "VaCuusSubsystem.h"
 #include "VaCuusTextInput.h"
@@ -46,6 +47,11 @@ void UVaCuusView::Invalidate()
 	// The status object stays: the UI thread's host holds its own reference, and
 	// dropping ours would only make a late PollStatus() crash instead of no-op.
 	bRegistered = false;
+	if (InputProfile)
+	{
+		InputProfile->Stop();
+		InputProfile = nullptr;
+	}
 
 	// RETIREMENT RELEASES THE GAME SIDE OF EVERY BOUND MODEL (M6 review). From here this
 	// view is unreachable to NotifyStructPreRecompile's walk (it iterates the subsystem's
@@ -176,6 +182,10 @@ void UVaCuusView::LoadDocument(const FString& VfsPath)
 
 	DocumentPath = VfsPath;
 
+	// RmlUi evaluates bindings inside the load (Context.cpp:309-315). Make this view's
+	// latest sample available even if the command runs before the next subsystem pulse.
+	PublishModelUpdates();
+
 	const uint64 Serial = NextLoadSerial++;
 	Status->LoadRequestSerial.store(Serial, std::memory_order_relaxed);
 	UIThread->EnqueueLoadDocumentFile(ViewId, VfsPath, Serial, LastViewSize);
@@ -198,6 +208,17 @@ bool UVaCuusView::ReloadDocument()
 		UE_LOG(LogVaCuus, Verbose, TEXT("ReloadDocument() on an invalid view is ignored"));
 		return false;
 	}
+
+#if WITH_EDITOR
+	// A stylesheet refresh never replaces the document. Issuing a load serial here would
+	// strand the view in Loading because no AdoptDocument call follows it.
+	if (UIThread->TryEnqueueStyleRefresh(ViewId, DocumentPath))
+	{
+		return true;
+	}
+#endif
+	// A full reload evaluates bindings immediately, just like LoadDocument.
+	PublishModelUpdates();
 
 	const uint64 Serial = NextLoadSerial++;
 	Status->LoadRequestSerial.store(Serial, std::memory_order_relaxed);
@@ -228,6 +249,9 @@ void UVaCuusView::LoadDocumentFromMemory(const FString& RmlSource)
 	// document is re-armed by its owner through
 	// UVaCuusSubsystem::OnDocumentsReloadRequested, not by a stale path left here.
 	DocumentPath.Reset();
+
+	// Inline documents evaluate bindings at the same point as file loads.
+	PublishModelUpdates();
 
 	const uint64 Serial = NextLoadSerial++;
 	Status->LoadRequestSerial.store(Serial, std::memory_order_relaxed);
@@ -323,7 +347,7 @@ bool UVaCuusView::IsViewValid() const
 	return GetUIThread() != nullptr;
 }
 
-void UVaCuusView::Resize(FIntPoint ViewSize, float DpRatio)
+void UVaCuusView::Resize(FIntPoint ViewSize, float DpRatio, FIntVector4 SafeArea)
 {
 	check(IsInGameThread());
 
@@ -331,7 +355,7 @@ void UVaCuusView::Resize(FIntPoint ViewSize, float DpRatio)
 	// keeps its pixel size and changes only this. Compared exactly -- it is Slate's geometry
 	// scale, copied, not computed here -- so a steady state sends nothing.
 	const bool bRatioChanged = DpRatio > 0.0f && DpRatio != LastDpRatio;
-	if ((ViewSize == LastViewSize && !bRatioChanged) || ViewSize.X <= 0 || ViewSize.Y <= 0)
+	if ((ViewSize == LastViewSize && LastSafeArea == SafeArea && !bRatioChanged) || ViewSize.X <= 0 || ViewSize.Y <= 0)
 	{
 		return;
 	}
@@ -345,11 +369,12 @@ void UVaCuusView::Resize(FIntPoint ViewSize, float DpRatio)
 	// Remembered even though the command may be dropped mid-teardown: the next
 	// load carries this size, so a view that comes back up lays out correctly.
 	LastViewSize = ViewSize;
+	LastSafeArea = SafeArea;
 	if (bRatioChanged)
 	{
 		LastDpRatio = DpRatio;
 	}
-	UIThread->EnqueueResize(ViewId, ViewSize, bRatioChanged ? DpRatio : 0.0f);
+	UIThread->EnqueueResize(ViewId, ViewSize, bRatioChanged ? DpRatio : 0.0f, SafeArea);
 
 	UE_LOG(LogVaCuus, Verbose, TEXT("View %u: queued resize to %dx%d, dp ratio %g"), ViewId, ViewSize.X, ViewSize.Y,
 		LastDpRatio > 0.0f ? LastDpRatio : 1.0f);
@@ -525,13 +550,37 @@ void UVaCuusView::UpdateModel(FName ModelName, const UScriptStruct* Type, const 
 	// only run where the data is: the only pointer to the live struct VaCuus ever sees is this
 	// argument, and a Blueprint wildcard pin's pointer is valid for the duration of the call
 	// and no longer. Deferring the diff to Tick would mean copying the whole struct into a
-	// third buffer first -- roughly doubling the very cost spec 9 budgets -- so what moves to
-	// Tick is the PUBLISH (see PublishModelUpdates), and the sample gets a scope of its own so
-	// that "outside every measurement" does not happen either way.
+	// third buffer first. Measure sampling here and publish from the shadow at the next
+	// pulse or document load.
 	//
 	// Per CALL, not per frame, like the Input scope: read it as a sum over the frame.
 	VACUUS_PERF_SCOPE(ModelSample);
 	Model.Sample(Type, Data);
+}
+
+bool UVaCuusView::BindOrUpdateModel(const FString& ModelName, const UScriptStruct* Type, const void* Data)
+{
+	check(IsInGameThread());
+	if (!Type || !Data || !IsViewValid() || ModelName.IsEmpty() || ModelName.Len() >= NAME_SIZE)
+	{
+		return false;
+	}
+	const FName Key(*ModelName);
+	if (Key.IsNone()) return false;
+	if (const auto* Existing = Models.Find(Key))
+	{
+		if ((*Existing)->GetLayout().GetStruct() != Type ||
+			!(*Existing)->GetModelNameString().Equals(ModelName, ESearchCase::CaseSensitive))
+		{
+			return false;
+		}
+	}
+	else if (!BindModel(ModelName, Type))
+	{
+		return false;
+	}
+	UpdateModel(Key, Type, Data);
+	return true;
 }
 
 bool UVaCuusView::HasModel(FName ModelName) const
@@ -755,6 +804,13 @@ DEFINE_FUNCTION(UVaCuusView::execUpdateWholeModel)
 	P_NATIVE_END;
 }
 
+void UVaCuusView::RequestAccessibleSnapshot(bool bRequested)
+{
+	check(IsInGameThread());
+	if (Status.IsValid())
+		Status->bAccessibilityRequested.store(bRequested, std::memory_order_relaxed);
+}
+
 void UVaCuusView::SendInput(const FVaCuusInputEvent& Event)
 {
 	check(IsInGameThread());
@@ -788,6 +844,11 @@ void UVaCuusView::SendInput(const FVaCuusInputEvent& Event)
 uint64 UVaCuusView::GetFramesRecorded() const
 {
 	return Status.IsValid() ? Status->FramesRecorded.load(std::memory_order_acquire) : 0;
+}
+
+uint64 UVaCuusView::GetFramesSlept() const
+{
+	return Status.IsValid() ? Status->FramesSlept.load(std::memory_order_acquire) : 0;
 }
 
 uint64 UVaCuusView::GetFramesPublished() const

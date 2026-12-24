@@ -13,104 +13,33 @@ margins are 0 (`Content/DevUI/M5Hud/vacuus-base.rcss:4-8` documents this exactly
 Do: link `vacuus-base.rcss` FIRST in every document (the CLI template ships it:
 `Web/packages/cli/template/vacuus-base.rcss`), then your own sheets after it.
 
-**2. `box-shadow` does not render at all — and it is not just the transition.**
-Symptom: the shadow never appears. The element itself is fine: it renders its normal
-background and border, exactly as if you had not written the property. One Warning per
-view names the property and the substitute.
-Cause: RmlUi builds a box-shadow by rendering it into an off-screen layer and asking the
-renderer to hand that layer back as a texture — `SaveLayerAsTexture`
-(`Source/ThirdParty/RmlUi/Source/Core/GeometryBoxShadow.cpp:241`). VaCuus has no layer
-render targets: `PushLayer`/`CompositeLayers`/`PopLayer` are recorded and then skipped at
-replay, so there is no layer to capture. Implementing the capture alone would not help —
-the shadow's blur is a filtered composite, and that is not applied at replay either, so
-the shadow would come out hard-edged. Refusing is the honest answer for v1.
-Do: use `decorator: ninepatch(...)` with a pre-blurred shadow image (the standard game-UI
-substitute, and cheaper), or `font-effect: glow` for text.
-*Older builds also flashed the shadow in the view's top-left corner.* RmlUi draws the
-shadow into its layer before asking for it back, and with the layer skipped those draws
-reached the screen at texture coordinates, once per new shadow value — so a shadow set on
-`:hover` flashed there on every hover. The refusal now discards them
-(`VaCuus.Render.LayerCapture.RefusedDrawsDiscarded`, fixed 2026-09-17).
-**Also, separately: a box-shadow TRANSITION does nothing even where shadows render** —
-RmlUi refuses the key at animation start with a Warning, not an error
-(`Source/ThirdParty/RmlUi/Source/Core/ElementAnimation.cpp:640-648`), and `vacuus lint`
-catches it at authoring time (`Web/packages/cli/lib/lint.mjs:68-99`).
-*If you are reading an older copy of these docs that said only "not animatable": that was
-wrong about the bigger half. Fixed 2026-08-05 (bead VaCuus-u0q), which also fixed the
-plugin — until then a shadowed element rendered as an opaque WHITE rectangle over its own
-background and border, and forced a published frame on every single tick.*
+**2. A static `box-shadow` renders, but a transition on it produces a warning.**
+RmlUi rejects shadow values in transitions and keyframes
+(`Source/ThirdParty/RmlUi/Source/Core/ElementAnimation.cpp:673-683`). Animate the
+element's opacity or transform instead. For an independent shadow fade, put the
+shadow on a separate element and animate that element's opacity.
 
-**2b. `mask-image` parses and does not mask.**
-Symptom: the element renders unmasked, as if you had not written the property. One Warning
-per view.
-Cause: the same wall as #2, one door along. RmlUi draws the mask decorators into a pushed
-layer and asks for that layer back as a filter — `SaveLayerAsMaskImage`
-(`Source/ThirdParty/RmlUi/Source/Core/ElementEffects.cpp:331`). With no real layer there is
-nothing to hand back, so the composite runs with no mask filter (bead `VaCuus-iuv`); the
-refusal discards the mask artwork's draws.
-Do: bake the alpha into the image asset and use `decorator: image` or `ninepatch`, or clip
-with `overflow: hidden` plus `border-radius`.
-*Older builds painted the mask artwork over the element*: with the layer skipped, those
-draws landed in the frame like any other geometry. Fixed 2026-09-17, same test as #2.
+**2b. A black-to-white `mask-image` gradient leaves the whole element visible.**
+Masks use alpha. Opaque black and opaque white both pass every pixel.
+Try `mask-image: linear-gradient(to right, #FFFFFF, #FFFFFF00)` to fade the
+right edge. See [shadows, masks and blur](layers.md) for examples and costs.
 
-**3. `transition: opacity 0.3s ease-in-out;` drops the ENTIRE declaration — there is no
-`ease` family in RmlUi.**
-Cause: the complete tween keyword table is eleven families —
-`back bounce circular cubic elastic exponential linear quadratic quartic quintic sine`,
-each with `-in`, `-out` and `-in-out`
-(`Source/ThirdParty/RmlUi/Source/Core/PropertyParserAnimation.cpp:27-77`). No `ease`,
-no `ease-in`, no `ease-out`, no `ease-in-out`. A token that is not in that map is not a
-tween, so `ParseTransition` tries the other two shapes: the `%fs` sscanf for a duration
-fails (`:267`), and the property-name branch gets null from both `GetShorthand` and
-`GetProperty`, which returns false (`:301-315`). One false return discards the whole
-`transition` property — not just the bad token — and RCSS reports it as a single generic
-line:
+**3. A transition snaps to its target.**
 
-```
-Warning: [Rml] Syntax error parsing property declaration 'transition: opacity 0.3s ease-in-out;' in 2d6/components.rcss: 16.
-```
+Use `transition: opacity 200ms ease-in-out` or an RCSS tween such as `cubic-in-out`.
+VaCuus accepts `linear`, `ease`, `ease-in`, `ease-out` and `ease-in-out`. An unsupported
+function such as `steps(4)` rejects the declaration, including other transitions
+in the same comma-separated list. Check the warning and source line with
+`vacuus preview menu.rml --strict --styles --out menu.png`.
 
-Measured in a running engine with the two spellings side by side in one sheet:
-`ease-in-out` produced that warning and no transition; `cubic-in-out` was silent and
-applied.
-Do: **`cubic-in-out` is the closest thing to CSS's `ease-in-out`** — that is the direct
-substitution when you port a browser stylesheet. And write tween keywords **lowercase**:
-`animation` lowercases each token before the keyword lookup (`:133`) and `transition`
-does **not** (`:240`), so `Cubic-Out` animates fine and silently kills a transition. The
-canonical property-duration-tween order still holds; the lint pass is the backstop for
-`box-shadow` only, not for this.
+**3b. A transition depends on a custom property.**
 
-**3b. `transition: opacity var(--t-fast) cubic-in-out;` — the other silent way to lose a
-whole transition. FIXED 2026-08-06 in the vendored tree; read this if you build against
-stock RmlUi or are wondering why an older build never animated.**
-Symptom: identical to #3 — the element snaps — but with **no warning at all**, not even the
-generic syntax-error line #3 gives you. Nothing in the log, at any level, in a debug build.
-Cause: a value containing `var()` is stored **unparsed**, as
-`Property{value, Unit::VAR_EXPRESSION}`
-(`Source/ThirdParty/RmlUi/Source/Core/PropertySpecification.cpp:265-272`), and resolved at
-**compute** time. That late resolution is exactly why `var()` works for every other
-property — and `transition` is the one property read *before* it, deliberately:
-`ElementStyle::TransitionPropertyChanges` takes the local property "to intercept property
-changes even before the computed values are ready" (`ElementStyle.cpp:416`) and then dropped
-anything that was not already a parsed transition list. A raw string is not, so the whole
-declaration vanished.
-
-It is not exotic, it is the *recommended* idiom: RCSS has no `calc()`, so `var()` is the
-only theming layer `rcss-matrix.md` can point you at, and timing tokens in custom
-properties are the first thing anyone does with it. In the plugin's own 2d6 demo it killed
-**~30 transitions across four component batches and three screens**, through a
-screenshot-reviewed component catalogue, and went unnoticed for days.
-
-**`animation` was never affected** — its own value may contain `var()` and always could,
-because it is read through `ComputedValues::animation()`, which resolves
-(`ComputedValues.cpp:8-16`). So did `var()` inside `@keyframes` values. Only `transition`.
-
-Do: **nothing, on this plugin** — the vendored tree resolves it now
-(`Source/ThirdParty/RmlUi/VENDORED_TAG.txt`, patch #4; bead `VaCuus-6gj`), pinned by
-`VaCuus.Core.Style.TransitionVariable`, which reports `expected opacity 1.0000, got 0.2500`
-the moment that patch goes missing. On stock RmlUi, spell transition timings as literals.
-Either way #3 still applies to the tween keyword, and the two traps stack: a `var()` that
-substitutes to a value containing `ease-in-out` fails at #3 instead, which at least logs.
+The timing token and the animated endpoints can use `var()` and `calc()`.
+Keep a time unit in duration and delay calculations, for example
+`transition: transform calc(var(--speed, 100ms) * 2) linear`.
+The duration must be positive. An unresolved variable without a fallback
+produces a substitution error. See [transforms and transitions](layout.md#transforms-and-transitions)
+for valid units and the supported curves.
 
 **4. `position: absolute` lands somewhere unexpected.**
 Cause: it resolves against the nearest ancestor with `position: relative|absolute` —
@@ -225,7 +154,7 @@ screenful. Only `transform` disabled clipping outright.
 The replayer now attaches a stencil target to the replay pass and honours both commands
 (`Source/VaCuusRender/Private/VaCuusReplayRenderer.cpp`, `EnableClipMask` /
 `RenderToClipMask`). `transform: scale()` on a root wrapper — the cheap way to author
-against a fixed 1920×1080 surface here, because there is no `calc()` — no longer costs you
+against a fixed 1920×1080 surface — no longer costs you
 every scroll container in the document. (After 1.0.3, `dp` follows the DPI
 curve — setup.md §2, "Binding and input rules", rule 6 — so authoring in `dp` is the other
 way to keep sizes resolution-independent, with no wrapper at all.)
@@ -270,7 +199,7 @@ background and borders at `ElementBackgroundBorder.cpp:166-173`, text at
 `:265`, `:434`, `:631` and `DecoratorShader.cpp:42`. Inheritance means *copy*, not
 *compose*: `ComputeValues` copies the parent's inherited block wholesale
 (`ComputedValues.h:394`, `inherited = parent.inherited`) and a local declaration then
-**overwrites** it (`ElementStyle.cpp:1284`, `values.opacity(p->Get<float>())`). Nothing
+**overwrites** it (`ElementStyle.cpp:1297`, `values.opacity(p->Get<float>())`). Nothing
 anywhere multiplies the two together.
 Do, and the right answer differs by what the child is:
 - **Do not redeclare `opacity` on a descendant** if any ancestor animates or toggles its
@@ -448,9 +377,8 @@ Cause: `UVaCuusSubsystem` is an `FTickableGameObject`, so its `Tick()` runs from
 (`PlayerController->UpdateCameraManager`, `:1847`) and before
 `FWorldDelegates::OnWorldTickEnd.Broadcast` (`:2061`). A host can only project against a final
 camera after `:1847`, so its model writes land after this subsystem has already published and pulsed
-for the frame. `UpdateModel()` only marks fields dirty
-(`Source/VaCuus/Private/VaCuusView.cpp:464`); publishing is a separate step (`:652`). The write
-therefore rides the NEXT frame's pulse — every frame, indefinitely.
+for the frame. `UpdateModel()` samples the fields. On an already open screen, the next
+pulse publishes those changes, so the projection consistently arrives one frame late.
 Do: take the publish over. `TakeFramePump()` when your UI layer comes up, `PumpUIFrame()` once per
 frame once this frame's models are written, `ReleaseFramePump()` when the layer goes away:
 
@@ -527,6 +455,18 @@ to nothing.
 Do: bind models BEFORE `LoadDocument`; the command queue being FIFO from one producer
 is what makes that ordering hold across the thread boundary.
 
+**9b. Two queued screens show the same values.**
+
+Load requests run in order. Each model channel supplies its newest publication when
+the UI thread reads it. For example, queue a screen with a score of 9, then change
+the score to 10 and queue another screen before the UI thread runs. Both screens
+can read 10. If the second update empties a list, even the first screen can now
+encounter an invalid `Items[0]` binding.
+
+Use `data-for` for lists that can be empty. If each screen needs its own values,
+use separate models or wait for the first load to complete before changing the shared
+model. See [setting the first values](setup.md#set-the-first-values-before-loading).
+
 **10. Your `data-for` list renders one extra invisible row — or styling misses rows.**
 Cause: the element carrying `data-for` is a hidden clone TEMPLATE, not the first row —
 `DataViewFor::Initialize` sets `display: none` on it and every generated row is a
@@ -594,11 +534,10 @@ Do: write paths relative to the document, and read the Error's resolved path whe
 load is skipped. **`@font-face`'s `src` is the one exception — it is ROOT-relative
 (#5).** The CLI scaffold gets this right: `vacuus create` emits the bare bundle name.
 
-**13. There is no CSS Grid.**
-Cause: RmlUi is flex-first (research :76; arch spec §1 non-goals — the same market
-bar as Gameface).
-Do: flex layouts; the CLI templates are flex-first. Grid is a candidate upstream
-contribution, not a v1 promise.
+**13. A grid declaration has no effect.**
+Check the [supported Grid and `calc()` syntax](layout.md), the container size and the
+track units. Wrap text in an element for each grid item. Check the log for rejected
+declarations and use the [preview report](preview.md) to verify cell positions.
 
 **13a. `Atomics` does not exist on Windows — and `SharedArrayBuffer` does, so the
 obvious feature test lies.**

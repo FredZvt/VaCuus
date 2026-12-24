@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "Misc/AutomationTest.h"
 
@@ -8,6 +8,8 @@
 #include "VaCuusJsDomTestRig.h"
 
 #include "VaCuusContentPaths.h"
+#include "VaCuusInputEvent.h"
+#include "VaCuusInteractiveSnapshot.h"
 #include "VaCuusTranslation.h"
 
 #include "Misc/FileHelper.h"
@@ -43,6 +45,14 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusJsPreactConformanceTest, "VaCuus.Js.Preact.Conformance",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusJsPreactAdapterContractTest, "VaCuus.Js.Preact.AdapterContract",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusJsTrailConsoleTest, "VaCuus.Js.Preact.TrailConsole",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusJsRadioLogTest, "VaCuus.Js.Preact.RadioLog",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusJsNorthboundTest, "VaCuus.Js.Preact.Northbound",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusJsGameComponentsTest, "VaCuus.Js.Preact.GameComponents",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVaCuusJsPreactBundleMountTest, "VaCuus.Js.Preact.BundleMount",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -200,6 +210,23 @@ static const TCHAR* GMountDocument = TEXT(R"(<rml>
 <head><style>body { display: block; font-family: LatoLatin; font-size: 14px; } div { display: block; } button { display: inline-block; } h1 { display: block; } span { display: inline; }</style></head>
 <body><div id="mount"/></body>
 </rml>)");
+
+static bool ClickAndPump(FAutomationTestBase& Test, FDomTestRig& Rig, FJsDocProbeHost* Probe, const char* Id)
+{
+	bool bFound = false;
+	Rig.RunOnUI([&]()
+	{
+		if (auto* Document = Probe->GetDocument())
+		{
+			if (auto* Target = Document->GetElementById(Id))
+			{
+				bFound = true;
+				Target->Click();
+			}
+		}
+	});
+	return Test.TestTrue(FString::Printf(TEXT("Button %s exists"), UTF8_TO_TCHAR(Id)), bFound) && PumpRealFrames(*Rig.Thread, 2);
+}
 }	 // namespace VaCuusJsWebDxTest
 
 /**
@@ -412,6 +439,178 @@ bool FVaCuusJsPreactBundleMountTest::RunTest(const FString& Parameters)
 		FString(TEXT("true|VaCuus M5 // TSX HUD|true|true")));
 
 	TestEqual(TEXT("no JS error anywhere in the run"), FWrappedDomHost::Inner->GetRuntime()->GetNumErrors(), uint64(0));
+	return true;
+}
+
+bool FVaCuusJsRadioLogTest::RunTest(const FString& Parameters)
+{
+	using namespace VaCuusJsWebDxTest;
+	FDomTestRig Rig;
+	const auto Boot = Rig.Boot(*this);
+	if (Boot != FDomTestRig::EBoot::Ok) return Boot == FDomTestRig::EBoot::Skip;
+
+	FJsDocProbeHost* Probe = nullptr;
+	const uint32 View = AddSeamView(Rig, Probe, TEXT("vacuus_js_radio"));
+	const FIntPoint Size(1280, 720);
+	Rig.Thread->EnqueueLoadDocumentFile(View, TEXT("RadioLog/radio.rml"), 1, Size);
+	if (!TestTrue(TEXT("receiver mounted"), PumpRealFrames(*Rig.Thread, 3))) return false;
+
+	const FString Line = TEXT("The storm has cleared, Scout. Take the east ridge. I can see the cable car from here.");
+	FString Spoken;
+	Rig.RunOnUI([&]()
+	{
+		FVaCuusInteractiveSnapshot Snapshot;
+		BuildVaCuusInteractiveSnapshot(*Probe->GetContext(), Size, 1, Snapshot, true);
+		for (const auto& Node : Snapshot.AccessibleNodes)
+		{
+			if (Node.Role == EVaCuusAccessibleRole::Text && Node.Name.StartsWith(TEXT("The storm")))
+			{
+				Spoken += Node.Name;
+			}
+		}
+	});
+	TestEqual(TEXT("full line available once in the Slate snapshot during reveal"), Spoken, Line);
+	const char* Prompt = "document.getElementById('radio-key').getAttribute('aria-label')";
+	TestEqual(TEXT("initial prompt"), Rig.Eval(View, Prompt), FString(TEXT("Skip, Enter")));
+	Rig.Thread->EnqueueInput(View, FVaCuusInputEvent::KeyEvent(true, EKeys::Gamepad_DPad_Right, {}));
+	if (!PumpRealFrames(*Rig.Thread, 2)) return false;
+	TestEqual(TEXT("live controller prompt"), Rig.Eval(View, Prompt), FString(TEXT("Skip, Gamepad A")));
+	Rig.RunOnUI([&]()
+	{
+		if (auto* Document = Probe->GetDocument())
+		{
+			if (auto* Button = Document->GetElementById("radio-next")) Button->Click();
+		}
+	});
+	if (!PumpRealFrames(*Rig.Thread, 2)) return false;
+	TestEqual(TEXT("skip advances action while retaining the last device"),
+		Rig.Eval(View, Prompt), FString(TEXT("Next, Gamepad A")));
+	TestTrue(TEXT("skip reveals the complete sentence"),
+		Rig.Eval(View, "document.getElementById('radio-line').innerRML").Contains(Line));
+	TestEqual(TEXT("no JS errors"), FWrappedDomHost::Inner->GetRuntime()->GetNumErrors(), uint64(0));
+	return true;
+}
+
+bool FVaCuusJsNorthboundTest::RunTest(const FString& Parameters)
+{
+	using namespace VaCuusJsWebDxTest;
+	FDomTestRig Rig;
+	const auto Boot = Rig.Boot(*this);
+	if (Boot != FDomTestRig::EBoot::Ok) return Boot == FDomTestRig::EBoot::Skip;
+
+	FJsDocProbeHost* Probe = nullptr;
+	const uint32 ViewId = AddSeamView(Rig, Probe, TEXT("vacuus_js_northbound"));
+	Rig.Thread->EnqueueLoadDocumentFile(ViewId, TEXT("Northbound/northbound.rml"), 1, FIntPoint(1280, 720));
+	if (!TestTrue(TEXT("frames pumped"), PumpRealFrames(*Rig.Thread, 3))) return false;
+
+	auto Check = [&](const char* Id, const TCHAR* Expected)
+	{
+		FString State;
+		Rig.RunOnUI([&]()
+		{
+			auto* Document = Probe->GetDocument();
+			if (!Document) return;
+			if (Id)
+			{
+				auto* Target = Document->GetElementById(Id);
+				if (!Target || !Target->IsVisible(true)) return;
+				Target->Click();
+			}
+			State = EvalString(*FWrappedDomHost::Inner, ViewId,
+				"[document.getElementById('name').innerRML,"
+				" document.getElementById('weight').innerRML,"
+				" document.getElementById('gear-cell').getAttribute('aria-pressed'),"
+				" document.getElementById('mode').innerRML].join('|')");
+		});
+		return TestEqual(TEXT("equipment and expedition controls"), State, FString(Expected))
+			&& PumpRealFrames(*Rig.Thread, 2);
+	};
+	if (!Check(nullptr, TEXT("STORM COMPASS|8 / 16 KG|false|PLAY DEMO"))
+		|| !Check("gear-cell", TEXT("POWER CELL|12 / 16 KG|true|PLAY DEMO"))
+		|| !Check("equip", TEXT("POWER CELL|12 / 16 KG|true|BACK TO GEAR"))
+		|| !Check("mode", TEXT("POWER CELL|12 / 16 KG|true|PLAY DEMO"))
+		|| !Check("mode", TEXT("STORM COMPASS|8 / 16 KG|false|STOP DEMO"))) return false;
+	TestEqual(TEXT("no JS errors"), FWrappedDomHost::Inner->GetRuntime()->GetNumErrors(), uint64(0));
+	return true;
+}
+
+bool FVaCuusJsTrailConsoleTest::RunTest(const FString& Parameters)
+{
+	using namespace VaCuusJsWebDxTest;
+	FDomTestRig Rig;
+	const auto Boot = Rig.Boot(*this);
+	if (Boot != FDomTestRig::EBoot::Ok) return Boot == FDomTestRig::EBoot::Skip;
+
+	FJsDocProbeHost* Probe = nullptr;
+	const uint32 View = AddSeamView(Rig, Probe, TEXT("vacuus_js_trail"));
+	Rig.Thread->EnqueueLoadDocumentFile(View, TEXT("TrailConsole/trail.rml"), 1, FIntPoint(1280, 720));
+	if (!TestTrue(TEXT("Trail mounted"), PumpRealFrames(*Rig.Thread, 4))) return false;
+
+	bool bClimbFocused = false;
+	Rig.RunOnUI([&]()
+	{
+		auto* Document = Probe->GetDocument();
+		if (auto* Climb = Document ? Document->GetElementById("climb") : nullptr)
+		{
+			bClimbFocused = Probe->GetContext()->GetFocusElement() == Climb;
+		}
+	});
+	TestTrue(TEXT("Climb receives focus after initial layout"), bClimbFocused);
+	const char* Station = "document.getElementById('station').innerRML";
+	TestEqual(TEXT("Start at camp"), Rig.Eval(View, Station), FString(TEXT("Base camp")));
+	if (!ClickAndPump(*this, Rig, Probe, "pages-crew") || !ClickAndPump(*this, Rig, Probe, "share-tea")) return false;
+	bool bSpent = false;
+	Rig.RunOnUI([&]()
+	{
+		auto* Document = Probe->GetDocument();
+		if (auto* Tea = Document ? Document->GetElementById("share-tea") : nullptr)
+		{
+			bSpent = Tea->HasAttribute("disabled");
+		}
+	});
+	TestTrue(TEXT("Sharing tea disables the depleted item"), bSpent);
+
+	if (!ClickAndPump(*this, Rig, Probe, "pages-settings")
+		|| !ClickAndPump(*this, Rig, Probe, "prefs-reducedMotion")
+		|| !ClickAndPump(*this, Rig, Probe, "pages-route")
+		|| !ClickAndPump(*this, Rig, Probe, "climb")) return false;
+	TestEqual(TEXT("Reduced motion reaches the summit without waiting for the timeline"),
+		Rig.Eval(View, Station), FString(TEXT("Summit")));
+	TestEqual(TEXT("Altitude gauge follows the final state"),
+		Rig.Eval(View, "document.getElementById('height').getAttribute('aria-label')"), FString(TEXT("Altitude 3120 / 3120 m")));
+	TestEqual(TEXT("No script errors"), FWrappedDomHost::Inner->GetRuntime()->GetNumErrors(), uint64(0));
+	return true;
+}
+
+bool FVaCuusJsGameComponentsTest::RunTest(const FString& Parameters)
+{
+	using namespace VaCuusJsWebDxTest;
+	FDomTestRig Rig;
+	const auto Boot = Rig.Boot(*this);
+	if (Boot != FDomTestRig::EBoot::Ok)
+	{
+		return Boot == FDomTestRig::EBoot::Skip;
+	}
+
+	// No game is bound. Exercise the same initial selection as the standalone fixture.
+	AddExpectedMessagePlain(TEXT("model 'kit', path 'Selected'"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1);
+	FJsDocProbeHost* Probe = nullptr;
+	const uint32 ViewId = AddSeamView(Rig, Probe, TEXT("vacuus_js_kit"));
+	Rig.Thread->EnqueueLoadDocumentFile(ViewId, TEXT("FieldKit/kit.rml"), 1, FIntPoint(1280, 720));
+	if (!TestTrue(TEXT("frames pumped"), PumpRealFrames(*Rig.Thread, 3))) return false;
+	if (!ClickAndPump(*this, Rig, Probe, "gear-cell") || !ClickAndPump(*this, Rig, Probe, "pack")) return false;
+	FString Result;
+	Rig.RunOnUI([&]()
+	{
+		Result = EvalString(*FWrappedDomHost::Inner, ViewId,
+			"[document.getElementById('detail').getAttribute('aria-label'),"
+			" document.getElementById('pack').innerRML,"
+			" document.getElementById('capacity').getAttribute('aria-valuenow'),"
+			" document.getElementById('notices').children.length].join('|')");
+	});
+	TestEqual(TEXT("selection, action, load and notification agree"), Result, FString(TEXT("Power cell|Remove from pack|9|1")));
+	TestEqual(TEXT("no JS errors"), FWrappedDomHost::Inner->GetRuntime()->GetNumErrors(), uint64(0));
 	return true;
 }
 

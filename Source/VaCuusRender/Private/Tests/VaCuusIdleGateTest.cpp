@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "Misc/AutomationTest.h"
 
@@ -257,6 +257,7 @@ bool FVaCuusIdleGateResourceTrafficTest::RunTest(const FString& Parameters)
 		};
 		ArmsThePredicate(TEXT("NewGeometry"), [](FVaCuusCommandBuffer& B) { B.NewGeometry.Add(1); });
 		ArmsThePredicate(TEXT("NewTextures"), [](FVaCuusCommandBuffer& B) { B.NewTextures.Add(1); });
+		ArmsThePredicate(TEXT("NewLayerTextures"), [](FVaCuusCommandBuffer& B) { B.NewLayerTextures.AddDefaulted(); });
 		ArmsThePredicate(TEXT("ReleasedGeometry"), [](FVaCuusCommandBuffer& B) { B.ReleasedGeometry.Add(1); });
 		ArmsThePredicate(TEXT("ReleasedTextures"), [](FVaCuusCommandBuffer& B) { B.ReleasedTextures.Add(1); });
 	}

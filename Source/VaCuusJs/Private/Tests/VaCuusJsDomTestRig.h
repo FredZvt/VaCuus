@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -104,6 +104,8 @@ public:
 	// FORWARDED EXPLICITLY even though the interface defaults it to a no-op: this wrapper's job
 	// is to be indistinguishable from the real host, and a silently-inherited default would make
 	// `vacuus.onLanguageChanged` untestable through the rig while working in production.
+	virtual void OnInputDevice(uint32 Id, EVaCuusInputDevice Device) override { Real->OnInputDevice(Id, Device); }
+	virtual void OnModelChanged(uint32 Id, FName Model) override { Real->OnModelChanged(Id, Model); }
 	virtual void OnTranslationTableChanged(const FString& Tag) override { Real->OnTranslationTableChanged(Tag); }
 	virtual void PumpFrame(double NowSeconds) override
 	{
@@ -277,9 +279,8 @@ struct FDomTestRig
 	}
 
 	/**
-	 * Runs Fn on the UI thread (at the next PumpFrame's top) and returns once it
-	 * HAS run. Commands enqueued before this call drain earlier in the same
-	 * frame, so a closure always sees them applied.
+	 * Runs Fn at the top of a UI pump after earlier commands and input have
+	 * drained. Returns true once the closure has run.
 	 *
 	 * THE TIMEOUT MUST NOT LEAVE Fn ARMED: callers capture their own stack by
 	 * reference (&Out, &bBound -- every call site in these tests), and the
@@ -294,6 +295,16 @@ struct FDomTestRig
 	 */
 	bool RunOnUI(TFunction<void()> Fn)
 	{
+		// The current frame may be past DrainCommands and DrainInput but still
+		// about to consume RunQueue (VaCuusUIThread.cpp:1340-1344, VaCuusUIThread.cpp:1374).
+		// Cross its end BEFORE publishing Fn. Even if that frame missed the
+		// commands, every pump that can see Fn now has a fresh drain in front
+		// of it (VaCuusUIThread.cpp:1192-1193). Still wait for Fn itself below.
+		if (!PumpRealFrames(*Thread, 1))
+		{
+			return false;
+		}
+
 		struct FRunState
 		{
 			FCriticalSection Mutex;

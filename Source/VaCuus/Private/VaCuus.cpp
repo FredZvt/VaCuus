@@ -1,6 +1,7 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "VaCuus.h"
+#include "VaCuusAgent.h"
 
 #include "VaCuusBundleMount.h"
 #include "VaCuusContentPaths.h"
@@ -12,8 +13,10 @@
 #include "VaCuusTranslation.h"
 #include "VaCuusUIThread.h"
 
+#include "CoreGlobals.h"
 #include "Engine/World.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/CoreDelegates.h"
 
 #define LOCTEXT_NAMESPACE "FVaCuusModule"
 
@@ -35,6 +38,7 @@ FVaCuusModule::~FVaCuusModule() = default;
 void FVaCuusModule::StartupModule()
 {
 	Engine = MakeUnique<FVaCuusEngine>();
+	VaCuusAgent::Startup();
 
 	// Primed HERE, on the game thread, and that is the only reason the call is not
 	// simply left to the first document load: it resolves through
@@ -65,11 +69,20 @@ void FVaCuusModule::StartupModule()
 			FVaCuusTextureRegistry::FlushPendingReleases_GameThread();
 		});
 
+	// Both RemoveView and the worker's Exit() can call DestroyStruct on a model shadow
+	// (VaCuusModelShadow.cpp:83). Join before OnExit purges UObjects (UE 5.9 Obj.cpp:5846,
+	// Obj.cpp:5960). OnPreExit runs first (LaunchEngineLoop.cpp:7102-7111), while module
+	// unload comes after both broadcasts (LaunchEngineLoop.cpp:5277, LaunchEngineLoop.cpp:5336).
+	FCoreDelegates::OnPreExit.AddRaw(this, &FVaCuusModule::StopUIThread);
+
 	UE_LOG(LogVaCuus, Log, TEXT("VaCuus runtime module started"));
 }
 
 void FVaCuusModule::ShutdownModule()
 {
+	VaCuusAgent::Shutdown();
+	// The module can unload before engine exit, leaving a dangling raw callback.
+	FCoreDelegates::OnPreExit.RemoveAll(this);
 	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
 	WorldCleanupHandle.Reset();
 
@@ -122,6 +135,13 @@ FVaCuusUIThread* FVaCuusModule::GetOrStartUIThread()
 	if (UIThread.IsValid())
 	{
 		return UIThread.Get();
+	}
+
+	// EngineExit requests exit before teardown (UE 5.9 Launch.cpp:69-74). A late
+	// view request must not restart the worker after OnPreExit has joined it.
+	if (IsEngineExitRequested())
+	{
+		return nullptr;
 	}
 
 	if (!Engine.IsValid())

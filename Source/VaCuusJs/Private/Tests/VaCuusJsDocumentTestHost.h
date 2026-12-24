@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -35,6 +35,12 @@ public:
 	explicit FJsDocProbeHost(const TCHAR* InContextPrefix)
 		: FVaCuusTestDocumentHost(InContextPrefix, "vacuus://js_doc_test.rml", Rml::FocusFlag::Document)
 	{
+	}
+
+	virtual void LoadDocumentFromFile(const FString& Path, uint64 Serial) override
+	{
+		check(FVaCuusUIThread::IsInUIThread());
+		AdoptDocument(Context ? Context->LoadDocument(Rml::String(TCHAR_TO_UTF8(*Path))) : nullptr, Serial);
 	}
 
 	/** The spec 2(f) seam call, exactly where the production host makes it: after old-close

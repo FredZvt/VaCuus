@@ -1412,3 +1412,105 @@ Tests: VaCuus.Core.Input.ActiveChainLostRelease (VaCuusInputActiveChainTest.cpp)
 over #a, a second press over #a, #a removed and held alive, then a click on #b: #b clicks once and
 the click leaves the removed #a alone (its :active is not cleared through the chain); and a lost
 release over #b loses :active at the next press, not at that press's release.
+
+Patch #28 -- CSS Grid and calculated lengths (2026-12-15).
+
+GridFormattingContext lays out element children in explicit and implicit tracks. Definite placements
+reserve cells before auto-placement. Columns resolve before rows so text wraps at its actual width.
+PropertyParserCalc validates typed arithmetic and ComputeProperty resolves the environment units.
+ComputedValues keeps the percentage separate from the additive offset until layout supplies a base.
+Offsets share one optional allocation per element so ordinary styles need no extra allocation.
+
+Port together with the property registrations, display classification, dirty-unit handling, layout
+pools and relay sources. Scope and examples are in docs/buyer/layout.md.
+Tests: VaCuus.Core.Layout.GridCalc (VaCuusGridLayoutTest.cpp).
+
+Patch #29 -- HarfBuzz shaping, ICU bidi and MSDF font textures (2026-12-15).
+
+Port the inherited font-rendering property, TextShapingContext, TextShaping.h and ElementText
+together. Mixed-script lines choose shaping before token measurement. FontShaper.cpp builds
+visual runs, resolves fallback faces and stores glyph indices under keys above Unicode's range.
+FontFaceHandleDefault uses that path for measurement and every effect layer. FontFaceLayer keeps
+the distance atlas separate. RenderInterface and CallbackTexture flag the different RGB encoding.
+VaCuusRml supplies the optional engine dependencies and VaCuusDistanceGlyph.cpp, while VaCuusRender
+propagates the encoding to VaCuusUI.usf. See docs/buyer/typography.md for build fallbacks and scope.
+
+Tests: VaCuus.Font.Typography (VaCuusTypographyTest.cpp).
+
+Patch #30 -- identity for native accessibility actions (2026-12-15).
+
+Element::GetAccessibleId lazily assigns a lifetime id in ElementMeta on the UI thread.
+The counter survives reload, so a delayed action cannot target a replacement control at
+the same position with the same author-supplied id. No element address crosses threads.
+Port together with the snapshot collector and activation dispatch in VaCuusAccessibility.cpp.
+Tests: VaCuus.Input.Accessibility (VaCuusAccessibilityTest.cpp).
+
+Patch #31 -- isolate box-shadow resources per render manager (2026-12-15).
+
+BoxShadowCache is shared across contexts. Its entries hold geometry and callback textures
+created by a specific RenderManager. Using only resolved box geometry as the cache key
+lets a second view borrow objects that render through the first view's recorder. Include
+the manager in the key, equality comparison and hash. Port BoxShadowCache.cpp,
+GeometryBoxShadow.h and BoxShadowHash.h together.
+
+VaCuus.Render.LayerCapture.ShadowsAndMasks loads the same document in two live views.
+Each recorder must capture its own three shadows and can reuse them on later frames.
+
+Patch #32 -- named Grid regions, placement shorthands and calculated font metrics (2026-12-16).
+
+GridFormattingContext resolves rectangular area matrices and named lines before automatic
+placement. PropertySpecification expands grid shorthands atomically into longhands. Port the
+ID and style registration changes together. Use GridRowStart/End and GridColumnStart/End for
+property reads. GridRow and GridColumn are shorthand IDs. Calculated font sizes resolve before
+other em lengths. ComputedValues inherits resolved letter spacing, including through font changes.
+PropertyParserCalc rejects percentage terms in length-only properties before simplifying them.
+
+Tests: VaCuus.Core.Layout.GridCalc and Tools/Preview/tests/styles.rs. See docs/buyer/layout.md.
+
+Patch #33 -- analytic coverage for rounded boxes (2026-12-16).
+
+GeometryBackgroundBorder::TryAnalytic submits one quad for single-box rounded fills
+and uniform strokes. ElementBackgroundBorder and the cached shadow callback retain
+the compiled shader alongside its geometry. A renderer without rounded-box support
+falls back to the original mesh. Keep the GL3 and Unreal implementations of the
+distance field and projected pixel area in sync.
+
+Tests: VaCuus.Render.RoundedBox and Tools/Preview/tests/analytic.rs.
+
+Patch #34 -- CSS links, circular percentage radii, solid borders and flex alignment (2026-12-16).
+
+XMLNodeHandlerHead accepts rel=stylesheet. PropertySpecification parses native
+and CSS solid borders atomically. ComputedValues defers percentage radii until
+the border box is available. Register place-content alongside its ShorthandId
+and preserve the keyword indices for start/end in the two content longhands.
+
+Tests: VaCuus.Core.Layout.GridCalc and Tools/Preview/tests/analytic.rs.
+See docs/buyer/rendering-2.md for syntax and scope.
+
+Patch #35 -- first paint of an RCSS animation (2026-12-16).
+
+ElementAnimation::UpdateAndGetProperty returns the initial key when an RCSS
+animation starts and paints on the same clock tick. Delayed animations still
+wait for their start time. Transitions and user animations keep their previous
+sampling behavior.
+
+Test in Tools/Preview/tests/cli.rs, first_paint_uses_the_initial_keyframe_even_on_the_same_tick.
+
+Patch #36 -- intrinsic Grid tracks and explicit auto-flow shorthand (2026-12-16).
+
+LayoutDetails measures min-content using the actual line breaker under a
+zero-width constraint. Max-content uses unconstrained lines. GridFormattingContext
+preserves intrinsic minima during fr allocation and caps minmax(..., max-content)
+columns. The grid shorthand splits auto-flow and optional dense placement from
+the opposite explicit template. Both axis orders use the same placement pass.
+
+Patch #37 -- calculated transforms, timing and animated lengths (2026-12-16).
+
+PropertyParserCalc checks dimensions and preserves unresolved translation
+components. PropertyParserTransform emits consecutive local translations
+for mixed units. Origin offsets use the existing optional computed storage.
+PropertyParserAnimation accepts ms, time expressions and CSS timing keywords.
+ElementAnimation interpolates percentages and pixel offsets independently.
+StyleDeclarationHint adds context to property warnings and failed substitutions.
+
+Tests for #36 and #37 in Tools/Preview/tests/layout_23.rs. See docs/buyer/layout.md.

@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "VaCuusLiveReload.h"
 
@@ -6,9 +6,11 @@
 #include "VaCuusContentPaths.h"
 #include "VaCuusDefines.h"
 #include "VaCuusSubsystem.h"
+#include "VaCuusUIThread.h"
 
 #include "DirectoryWatcherModule.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -16,6 +18,10 @@
 
 namespace VaCuusLiveReloadPrivate
 {
+static TAutoConsoleVariable<int32> PreserveState(
+	TEXT("vacuus.LiveReload.PreserveState"), 0,
+	TEXT("1 keeps keyed controls, scroll, focus and opt-in script state on watched file edits. Default 0."));
+
 /** Extensions a document reload actually re-reads. */
 static bool IsWatchedExtension(const FString& Extension)
 {
@@ -36,6 +42,7 @@ static bool IsWatchedExtension(const FString& Extension)
 	// nothing at all -- the extension whitelist was the only gate.
 	return Extension.Equals(TEXT("rml"), ESearchCase::IgnoreCase) ||
 		   Extension.Equals(TEXT("rcss"), ESearchCase::IgnoreCase) ||
+		   Extension.Equals(TEXT("css"), ESearchCase::IgnoreCase) ||
 		   Extension.Equals(TEXT("js"), ESearchCase::IgnoreCase) ||
 		   Extension.Equals(TEXT("mjs"), ESearchCase::IgnoreCase) ||
 		   Extension.Equals(TEXT("svg"), ESearchCase::IgnoreCase) ||
@@ -350,7 +357,7 @@ bool FVaCuusLiveReload::ShouldTrackChange(FFileChangeData::EFileChangeAction Act
 	// is the LAST dot-suffix: 'm1_hud.rcss~' has extension 'rcss~', '.m1_hud.rcss.swp' has
 	// 'swp', 'm1_hud.rcss.tmp' has 'tmp'. A trailing-tilde test was here too and was
 	// provably dead for the same reason -- a name ending in '~' can never have extension
-	// 'rml' or 'rcss'.
+	// 'rml', 'rcss' or 'css'.
 	if (BaseFilename.StartsWith(TEXT("."), ESearchCase::CaseSensitive))
 	{
 		return false;
@@ -504,7 +511,11 @@ int32 FVaCuusLiveReload::FlushAt(double Now)
 
 	// The one line the live proof reads: what changed, how long the debounce held it, and
 	// how many views it reached.
-	const int32 NumReloaded = ReloadAllLiveViews(TEXT("file change"));
+	const bool bStylesOnly = !Changed.ContainsByPredicate([](const FString& Path)
+	{
+		return !Path.EndsWith(TEXT(".rcss"), ESearchCase::IgnoreCase) && !Path.EndsWith(TEXT(".css"), ESearchCase::IgnoreCase);
+	});
+	const int32 NumReloaded = ReloadAllLiveViews(TEXT("file change"), bStylesOnly);
 	UE_LOG(LogVaCuus, Log,
 		TEXT("Live reload flushed %d changed path(s) after %.0f ms and reloaded %d view(s): %s"),
 		Changed.Num(), WaitedMs, NumReloaded, *FString::Join(Changed, TEXT(", ")));
@@ -512,7 +523,7 @@ int32 FVaCuusLiveReload::FlushAt(double Now)
 	return NumReloaded;
 }
 
-int32 FVaCuusLiveReload::ReloadAllLiveViews(const TCHAR* Reason)
+int32 FVaCuusLiveReload::ReloadAllLiveViews(const TCHAR* Reason, bool bStylesOnly)
 {
 	check(IsInGameThread());
 
@@ -524,10 +535,10 @@ int32 FVaCuusLiveReload::ReloadAllLiveViews(const TCHAR* Reason)
 	// edits apply, RCSS edits silently do not. The pairing now lives in the runtime module
 	// with the fan-out private behind it, so that call cannot be written at all.
 	//
-	// What is left here is what is genuinely editor-shaped: the watcher, the debounce, and
-	// vacuus.ReloadUI. This wrapper stays because both of those call it by name and because
-	// "live views" is the editor's word for the same set.
-	return UVaCuusSubsystem::ClearAssetCachesAndReloadAllViews(Reason);
+	// Scope this to the watcher so navigation and vacuus.ReloadUI still give a clean start.
+	const auto Dispatch = [Reason]() { return UVaCuusSubsystem::ClearAssetCachesAndReloadAllViews(Reason); };
+	return VaCuusLiveReloadPrivate::PreserveState.GetValueOnGameThread() != 0
+		? FVaCuusUIThread::WithLiveReloadState(Dispatch, bStylesOnly) : Dispatch();
 }
 
 // `vacuus.ReloadUI` IS NO LONGER REGISTERED HERE (bead VaCuus-akj.6.18): the command MOVED to

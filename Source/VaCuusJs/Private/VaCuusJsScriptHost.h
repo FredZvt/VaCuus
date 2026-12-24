@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -171,8 +171,18 @@ public:
 	virtual void OnViewRemoved(uint32 ViewId) override;
 	virtual void OnDocumentReady(uint32 ViewId, Rml::ElementDocument* Document) override;
 	virtual void OnDocumentClosing(uint32 ViewId) override;
+#if WITH_EDITOR
+	virtual void WithLiveReloadState(uint32 ViewId, TFunctionRef<void()> Load) override;
+#endif
 	virtual void OnTranslationTableChanged(const FString& Tag) override;
+	virtual void OnInputDevice(uint32 ViewId, EVaCuusInputDevice Device) override;
+	virtual void OnModelChanged(uint32 ViewId, FName Model) override;
 	virtual void PumpFrame(double NowSeconds) override;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	virtual void FlushAgentJobs(uint32 ViewId) override;
+#endif
+	// Unscripted documents stay lazy until the first evaluation (VaCuusJsScriptHost.cpp:277-291).
+	virtual bool RequiresDocumentUpdate(uint32 ViewId) const override { return FindViewContext(ViewId) != nullptr; }
 	virtual void CollectGarbage(const TCHAR* Reason) override;
 	virtual void ExecuteScript(uint32 ViewId, const FString& Source, const FString& SourceName) override;
 	virtual void CallFunction(
@@ -269,6 +279,14 @@ private:
 	 * observable a consumed uncatchable leaves behind.
 	 */
 	void RunCapturedScripts(FVaCuusJsViewContext& View, const FVaCuusScriptDocument& Document);
+
+#if WITH_EDITOR
+	TOptional<uint32> ReloadingView;
+	// A broken script edit can leave the new context without its save hook. Keep just
+	// the last successful handoff until a clean boot, a normal close or view removal.
+	TMap<uint32, TArray<char>> ReloadSnapshots;
+	bool bReloadSourceMissing = false;
+#endif
 
 	/**
 	 * Phase 3 of one view's pump segment: the runtime-wide job drain, bounded by
@@ -389,6 +407,8 @@ private:
 	 * iteration must never walk a container mid-mutation.
 	 */
 	TSortedMap<uint32, TUniquePtr<FVaCuusJsViewContext>> ViewContexts;
+	// Survive document replacement without allocating a JS context for unscripted views.
+	TMap<uint32, EVaCuusInputDevice> InputDevices;
 
 	/** The OnElementDestroy ear (see FVaCuusJsRmlPlugin); registered ctor-to-Shutdown. */
 	TUniquePtr<FVaCuusJsRmlPlugin> RmlPlugin;

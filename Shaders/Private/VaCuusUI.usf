@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "/Engine/Public/Platform.ush"
 #include "/Engine/Private/GammaCorrectionCommon.ush" // sRGBToLinear for the LinearOutput composite permutation; LinearToSrgb for engine textures
@@ -33,22 +33,62 @@ uint bUseTexture;
  * MainCompositePS below makes for its decode -- and it is why the two modes cannot be
  * collapsed into one multiply.
  */
-uint TextureEncoding;  // 0 = Raw, 1 = EncodeFromLinear
-uint TextureAlphaMode; // 0 = Premultiplied, 1 = Opaque, 2 = Straight
+uint TextureEncoding;  // 0 = Raw, 1 = EncodeFromLinear, 2 = MSDF
+uint TextureAlphaMode; // 0 = Premultiplied, 1 = Opaque, 2 = Straight, 3 = SceneCapture
+
+float4 SampleUI(float2 UV)
+{
+	// A live scene capture has no mip chain. Cover four quadrants of the
+	// destination pixel in the original linear, inverse-opacity texture.
+	// Keep the single bilinear lookup at native size and on all other draws.
+	[branch] if (TextureAlphaMode == 3u)
+	{
+		float2 X = ddx(UV);
+		float2 Y = ddy(UV);
+		uint Width, Height;
+		UITexture.GetDimensions(Width, Height);
+		float2 Size = float2(Width, Height);
+		float2 SpanSquared = float2(dot(X * Size, X * Size), dot(Y * Size, Y * Size));
+		[branch] if (max(SpanSquared.x, SpanSquared.y) > 1.01f)
+		{
+			float2 Step = 0.25f * saturate(2.0f * (SpanSquared - 1.0f));
+			float2 A = X * Step.x + Y * Step.y;
+			float2 B = X * Step.x - Y * Step.y;
+			return 0.25f * (UITexture.SampleGrad(UISampler, UV + A, X, Y) +
+			                UITexture.SampleGrad(UISampler, UV - A, X, Y) +
+			                UITexture.SampleGrad(UISampler, UV + B, X, Y) +
+			                UITexture.SampleGrad(UISampler, UV - B, X, Y));
+		}
+		return UITexture.SampleGrad(UISampler, UV, X, Y);
+	}
+	return UITexture.Sample(UISampler, UV);
+}
 
 void MainPS(
 	FVaCuusUIInterpolants In,
 	out float4 OutColor : SV_Target0)
 {
-	float4 Tex = bUseTexture ? UITexture.Sample(UISampler, In.UV) : float4(1.0f, 1.0f, 1.0f, 1.0f);
+	float4 Tex = bUseTexture ? SampleUI(In.UV) : float4(1.0f, 1.0f, 1.0f, 1.0f);
 
-	if (bUseTexture && (TextureEncoding != 0 || TextureAlphaMode != 0))
+	if (TextureEncoding == 2u)
 	{
-		// Straight colour and coverage, whatever the source convention was.
-		float Alpha = (TextureAlphaMode == 1) ? 1.0f : Tex.a;
-		// max() guards the a=0 un-premultiply; premultiplied content has rgb <= a, so the
-		// result stays in [0,1] (MainCompositePS makes the same guard for the same reason).
-		float3 Straight = (TextureAlphaMode == 0) ? (Tex.rgb / max(Tex.a, 1e-6f)) : Tex.rgb;
+		// RGB stores distances over four atlas texels. The median preserves sharp
+		// corners where a single distance channel would round the contour.
+		uint Width, Height;
+		UITexture.GetDimensions(Width, Height);
+		float2 ScreenTexels = rcp(max(fwidth(In.UV) * float2(Width, Height), 1e-6f));
+		float ScreenRange = max(1.0f, 2.0f * (ScreenTexels.x + ScreenTexels.y));
+		float SignedDistance = max(min(Tex.r, Tex.g), min(max(Tex.r, Tex.g), Tex.b)) - 0.5f;
+		Tex = saturate(SignedDistance * ScreenRange + 0.5f).xxxx;
+	}
+	else if (bUseTexture && (TextureEncoding != 0 || TextureAlphaMode != 0))
+	{
+		// SceneCapturePixelShader.usf:37-42 leaves the inverse opacity in A. An
+		// additive particle may contribute light even where coverage is zero.
+		bool Capture = TextureAlphaMode == 3;
+		float Alpha = (TextureAlphaMode == 1) ? 1.0f : (Capture ? saturate(1.0f - Tex.a) : Tex.a);
+		float Weight = (Capture && Alpha < 1e-6f) ? 1.0f : Alpha;
+		float3 Straight = (TextureAlphaMode == 0 || Capture) ? (Tex.rgb / max(Weight, 1e-6f)) : Tex.rgb;
 
 		if (TextureEncoding != 0)
 		{
@@ -59,7 +99,7 @@ void MainPS(
 			Straight = LinearToSrgb(Straight);
 		}
 
-		Tex = float4(Straight * Alpha, Alpha);
+		Tex = float4(Straight * Weight, Alpha);
 	}
 
 	OutColor = In.Color * Tex; // premultiplied * premultiplied
@@ -92,10 +132,10 @@ void MainCompositePS(
 {
 	float4 UI = CompositeTexture.Sample(CompositeSampler, UVAndScreenPos.xy);
 #if VACUUS_LINEAR_OUTPUT
-	// max() guards the a=0 un-premultiply; premultiplied content has rgb <= a
-	// (bilinear interpolation preserves the bound), so Straight stays in [0,1].
-	float3 Straight = UI.rgb / max(UI.a, 1e-6f);
-	UI.rgb = sRGBToLinear(Straight) * UI.a;
+	// Additive particles may have color without coverage. Decode their light
+	// directly while preserving coverage for the destination blend.
+	float Weight = any(UI.rgb > UI.a) ? 1.0f : UI.a;
+	UI.rgb = sRGBToLinear(UI.rgb / max(Weight, 1e-6f)) * Weight;
 #endif
 	OutColor = UI;
 }

@@ -1,6 +1,6 @@
 # Third-party notices
 
-VaCuus itself is licensed to you under the terms you bought it on. This page covers the
+The [MIT license](LICENSE.md) covers the original VaCuus work. This page covers the
 third-party software **inside the package**, and it is a summary — the authoritative text
 of each licence is the file named in its row, which ships beside the code it covers.
 
@@ -17,6 +17,7 @@ code, data and assets when redistributing them; their full texts ship in the pac
 | ↳ RmlUi Debugger font assets (*Courier Prime Code*, regular and italic) | SIL Open Font License 1.1 | `Source/ThirdParty/RmlUi/Source/Debugger/LICENSE.txt` |
 | **quickjs-ng 0.17.0** — the JavaScript engine | MIT © 2017–2026 Fabrice Bellard; © 2017–2024 Charlie Gordon; © 2023–2026 Ben Noordhuis; © 2023–2026 Saúl Ibarra Corretgé | `Source/ThirdParty/quickjs-ng/LICENSE` |
 | ↳ Unicode data tables used by quickjs-ng | Unicode License V3 © 1991–2026 Unicode, Inc. | `Source/ThirdParty/quickjs-ng/libunicode-table.h` (notice at the top) |
+| Grapheme break properties for Typewriter | Unicode License V3 © 1991–2025 Unicode, Inc. | `Web/packages/preact-vacuus/src/break-properties.ts` (notice at the top) |
 | **LunaSVG 3.5.0** — SVG rendering | MIT | `Source/ThirdParty/lunasvg/LICENSE` |
 | ↳ **PlutoVG 1.3.3**, including embedded stb image/font code | MIT and the grants in each stb header | `Source/ThirdParty/lunasvg/plutovg/LICENSE`; notices in `source/plutovg-stb-*.h` |
 | ↳ FreeType-derived rasterizer and stroker | FreeType License | `Source/ThirdParty/lunasvg/plutovg/FTL.TXT` and notices in the `plutovg-ft-*` sources |
@@ -40,6 +41,7 @@ first — a patch silently lost re-introduces a defect that is invisible on scre
 
 | Asset | Licence | Full text in the package |
 | --- | --- | --- |
+| **[Barlow Condensed](https://github.com/google/fonts/tree/main/ofl/barlowcondensed)** (Northbound, Black Italic) | SIL Open Font License 1.1 © 2017 The Barlow Project Authors | `Content/DevUI/Northbound/OFL.txt` |
 | **Lato** (`LatoLatin-Regular.ttf`) — the fallback font the plugin loads when a document names no face | SIL Open Font License 1.1 © 2011–2015 tyPoland Lukasz Dziedzic, Reserved Font Name "Lato" | `Content/DevUI/fonts/OFL.txt` |
 
 The rest of the demo content under `Content/` is VaCuus's own.
@@ -59,3 +61,9 @@ yours to account for, not ours.
 Unreal Engine's own third-party tree via `AddEngineThirdPartyPrivateStaticDependencies`
 (`Source/VaCuusRml/VaCuusRml.Build.cs`). No copy of them is in this package, and their
 notices are Epic's, already present in your engine installation.
+
+The same engine dependencies provide **HarfBuzz** and **ICU** for text shaping and
+bidirectional layout. Where the engine SDK provides **msdfgen**, VaCuusRml compiles
+its single-file generator from the engine's `Source/ThirdParty/msdfgen` directory.
+The plugin source tree contains no separate copy of those libraries. See the
+third-party notices included with the corresponding engine version.

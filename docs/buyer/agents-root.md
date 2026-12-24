@@ -12,6 +12,14 @@ CSS documents, off the game thread. If you have been asked to build or change UI
 project, read this page first and then
 [`docs/buyer/ai-guide.md`](docs/buyer/ai-guide.md), which is the full version.
 
+Keep the UI reproducible from source. With a source checkout, use the
+[automated preview](docs/buyer/preview.md) to check PNGs, JSON fixtures, focus and
+control names after edits. The [agent tools](docs/buyer/agent-tools.md) cover
+warm previews, MCP and scenario replay. Use a matching CLI. Run engine tests
+for engine-specific effects and input. For [native UI materials](docs/buyer/native-materials.md),
+query `vacuus_materials` over MCP or read the Preview root's `materials.json`.
+Use registered keys and declared parameter names. Verify the final shader in Unreal.
+
 ## The five things that will otherwise cost you the session
 
 1. **The style language is RCSS, not CSS.** Do not write CSS you remember from the web —
@@ -19,9 +27,8 @@ project, read this page first and then
    engine in this package, *before* writing a property. If it is not there, it does not
    exist. **Read the log** (`LogVaCuus`): a declaration RmlUi cannot parse produces a
    Warning naming the file and line, and that answers most "my style does nothing"
-   questions outright. What the log will *not* tell you is a property that parses and this
-   renderer does not draw — `box-shadow`, `mask-image` — or the two silent killers, a
-   capitalised tween keyword and `var()` inside a `transition`.
+   questions outright. Use lowercase tween names, static `box-shadow` values
+   and alpha gradients for `mask-image`. See [layers](docs/buyer/layers.md).
 2. **Your documents go in `<Project>/Content/DevUI`,** not in this plugin's `Content/DevUI`.
    Paths resolve plugin-first, and a project file **cannot** shadow a same-named plugin
    file — if your screen shows someone else's content, rename it.
@@ -29,8 +36,8 @@ project, read this page first and then
    exactly one Error line at load.
 4. **Everything crosses into the UI through `UVaCuusView`, from the game thread.** There is
    no supported path around that; code that tries will assert.
-5. **You cannot see the screen, so do not report success from a successful compile.** Run
-   something that renders and read the log (`LogVaCuus`), or say plainly that you did not.
+5. **Verify the rendered state.** Check the screenshot, geometry and diagnostics.
+   Exercise controls by ID and report any states that remain unverified.
 
 ## Verify like this
 
@@ -55,4 +62,8 @@ run completes.
 | Why is this behaving strangely? | [`docs/buyer/gotchas.md`](docs/buyer/gotchas.md) — 27 numbered findings |
 | What does it cost, and what is the budget? | [`docs/buyer/perf-guide.md`](docs/buyer/perf-guide.md) |
 | How do I ship in more than one language? | [`docs/buyer/localization.md`](docs/buyer/localization.md) — and read it before the first non-Latin script |
+| How do I generate and replay UI tests? | [Agent QA](docs/buyer/agent-qa.md) |
+| How can I migrate a screen? | [Widget Blueprint and Figma imports](docs/buyer/import-ui.md) |
+| How do I build a complete frontend? | [Expedition](docs/buyer/expedition.md) and [Unreal integration](docs/buyer/expedition-integration.md) |
+| How do I check packaged assets? | [Staged files and manifests](docs/buyer/assets-and-tokens.md) |
 | The full agent briefing | [`docs/buyer/ai-guide.md`](docs/buyer/ai-guide.md) |

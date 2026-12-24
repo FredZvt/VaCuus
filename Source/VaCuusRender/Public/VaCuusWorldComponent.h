@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -9,12 +9,54 @@
 // FVaCuusWorldSink stays in Private/ and stays FORWARD-DECLARED here; see
 // GetWorldSink() for what that costs and why it is the right trade.
 class FVaCuusWorldSink;
+class FVaCuusWorldTonemap;
 class UBodySetup;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UTextureRenderTarget2D;
 class UVaCuusSubsystem;
 class UVaCuusView;
+struct FVaCuusPanelBudget;
+
+/** A tracked pointer in contact with a world panel. Cancel on tracking loss or interruption. */
+UENUM(BlueprintType)
+enum class EVaCuusRayPhase : uint8
+{
+	Press,
+	Move,
+	Release,
+	Cancel
+};
+
+/** Off by default. This controls UI layout, snapshot and draw work independently of scene rendering. */
+USTRUCT(BlueprintType)
+struct VACUUSRENDER_API FVaCuusPanelUpdatePolicy
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus")
+	bool bEnabled = false;
+
+	/** Hold the last published image even if the panel is in view. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus")
+	bool bPaused = false;
+
+	/** Pause when none of the local players can see the panel bounds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus")
+	bool bPauseOutsideFrustum = true;
+
+	/** Distance in world units to the closest point of the panel bounds. Zero disables the far tier. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus", meta = (ClampMin = "0"))
+	float FarDistance = 2500.f;
+
+	/** Zero keeps full UI cadence. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus", meta = (ClampMin = "0", ClampMax = "240"))
+	int32 NearFramesPerSecond = 0;
+
+	/** Zero keeps full UI cadence. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VaCuus", meta = (ClampMin = "0", ClampMax = "240"))
+	int32 FarFramesPerSecond = 10;
+};
 
 /**
  * A VaCuus view on a quad in the world (M5 spec 3.4): DrawSize pixels rendered by
@@ -77,6 +119,24 @@ class VACUUSRENDER_API UVaCuusWorldComponent : public UMeshComponent
 public:
 	UVaCuusWorldComponent();
 
+	/** Opt into shared visibility checks and update-rate limits. Hidden panels retain their last image. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "VaCuus|Performance")
+	FVaCuusPanelUpdatePolicy UpdatePolicy;
+
+	UFUNCTION(BlueprintCallable, Category = "VaCuus|Performance")
+	void SetPanelUpdatePolicy(const FVaCuusPanelUpdatePolicy& Policy);
+
+	/** Current target in Hz, zero for full rate and -1 for paused. */
+	UFUNCTION(BlueprintPure, Category = "VaCuus|Performance")
+	int32 GetPanelUpdateRate() const;
+
+	UFUNCTION(BlueprintPure, Category = "VaCuus|Performance")
+	int64 GetPanelFramesSkipped() const;
+
+	/** Temporarily bypass rate limiting for interaction. Paused panels remain paused. */
+	UFUNCTION(BlueprintCallable, Category = "VaCuus|Performance")
+	void RequestPanelFrame();
+
 	/**
 	 * The panel's pixel size -- the view's layout size, the render target's extent
 	 * AND the quad's unscaled world-unit extent, exactly UWidgetComponent's
@@ -123,6 +183,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "VaCuus")
 	bool bGenerateMips = true;
 
+	/**
+	 * Composite after the scene's tonemap pass with opaque depth testing. Uses the
+	 * panel texture directly on supported desktop views. The material path remains
+	 * active for scene captures, stereo and views without post-processing.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "VaCuus")
+	bool bAfterTonemap = false;
+
+	/** Change the rendering stage without replacing the document or input surface. */
+	UFUNCTION(BlueprintCallable, Category = "VaCuus")
+	void SetAfterTonemap(bool bInAfterTonemap);
+
 	/** Re-sizes the view, render target, quad and collision. Degenerate sizes are refused with an Error. */
 	UFUNCTION(BlueprintCallable, Category = "VaCuus")
 	void SetDrawSize(FIntPoint NewDrawSize);
@@ -142,6 +214,15 @@ public:
 	/** Closes the document. The view stays alive and can load another. */
 	UFUNCTION(BlueprintCallable, Category = "VaCuus")
 	void Close();
+
+	/**
+	 * Send a world-space controller ray to this panel. Choose the visible panel with your own trace.
+	 * Press returns true only for an interactive hit on the front face. Keep sending the same
+	 * (UserIndex, PointerIndex) to that component until Release or Cancel, even outside the quad.
+	 * A lost intersection cancels the contact and returns false. Cancel ignores the ray.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "VaCuus|Input")
+	bool SendPanelRay(EVaCuusRayPhase Phase, FVector Origin, FVector Direction, int32 UserIndex, int32 PointerIndex);
 
 	/** This panel's view handle, or null (editor world, refused DrawSize, not registered). */
 	UFUNCTION(BlueprintCallable, Category = "VaCuus")
@@ -195,6 +276,13 @@ public:
 	//~ End UMeshComponent
 
 private:
+	void CancelPanelRays();
+	TSet<uint64> ActivePanelRays;
+
+	friend class UVaCuusPanelScheduler;
+	TSharedPtr<FVaCuusPanelBudget> PanelBudget;
+	TSharedPtr<FVaCuusWorldTonemap> TonemapExtension;
+
 	/** Creates the sink + host + view (DrawSize up front) or refuses. Game worlds only. */
 	void CreateView();
 

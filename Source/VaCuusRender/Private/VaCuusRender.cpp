@@ -1,7 +1,14 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #include "SVaCuusWidget.h"
 #include "VaCuusContentPaths.h"
+#include "VaCuusBasecamp.h"
+#include "VaCuusExpedition.h"
+#if VACUUS_EXPEDITION_BOOT && defined(PLATFORM_WASM) && PLATFORM_WASM
+#include "WasmPageBridge.h"
+#endif
+#include "VaCuusFeedback.h"
+#include "Sound/SoundBase.h"
 #include "VaCuusDefines.h"
 #include "VaCuusDemoModel.h"
 #include "VaCuusRefHudModel.h"
@@ -19,6 +26,7 @@
 #include "VaCuusUIShaders.h"
 #include "VaCuusUIThread.h"
 #include "VaCuusView.h"
+#include "VaCuusWorldComponent.h"
 
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
@@ -63,10 +71,18 @@ void TearDownM5HudQuad();
 
 namespace VaCuusM1HUD
 {
+AActor* SpawnSceneDemo(UWorld* World, UVaCuusView* View);
 /**
  * The demo documents this toggle can bring up. FVaCuusFileInterface resolves relative
  * paths against the ordered DevUI roots (plugin's Content/DevUI first -- D19).
  */
+static constexpr const TCHAR* GFeatureExpedition = TEXT("Expedition/expedition.rml");
+static constexpr const TCHAR* GFeatureCamp = TEXT("Basecamp/camp.rml");
+static constexpr const TCHAR* GFeatureScene = TEXT("Features/scene.rml");
+static constexpr const TCHAR* GFeatureHud = TEXT("Features/hud.rml");
+static constexpr const TCHAR* GFeaturePrism = TEXT("Features/prism.rml");
+static constexpr const TCHAR* GFeatureLab = TEXT("MaterialLab/lab.rml");
+static constexpr const TCHAR* GFeatureMaterials = TEXT("Features/materials.rml");
 static const TCHAR* GM1HudVfsPath = TEXT("m1_hud.rml");
 static const TCHAR* GM2DemoVfsPath = TEXT("m2_demo.rml");
 static const TCHAR* GM3DemoVfsPath = TEXT("m3_demo.rml");
@@ -86,6 +102,7 @@ static const TCHAR* GCatalogNodesRichVfsPath = TEXT("catalog_nodes_rich.rml");
 static const TCHAR* GM5HudVfsPath = TEXT("M5Hud/m5_hud.rml");
 static const TCHAR* GLocDemoVfsPath = TEXT("loc_demo.rml");
 static const TCHAR* GRefHudVfsPath = TEXT("RefHud/refhud.rml");
+static const TCHAR* GRefHudBaselinePath = TEXT("RefHud/baseline.rml");
 static const TCHAR* GDragDemoVfsPath = TEXT("drag_demo.rml");
 static const TCHAR* GTexDemoVfsPath = TEXT("tex_demo.rml");
 
@@ -364,6 +381,8 @@ struct FState
 	 * 16° right stays in frame for both screenshot beats — and TearDown retires that quad.
 	 */
 	bool bM5Demo = false;
+	TArray<TWeakObjectPtr<AActor>> FeaturePanels;
+	TStrongObjectPtr<UVaCuusFeedback> Feedback;
 
 	//~ ------------------------------------------------------- M5 material demo (plan Task 5b)
 
@@ -431,6 +450,15 @@ static void TearDown()
 	if (State->bM5Demo)
 	{
 		VaCuusWorldDemo::TearDownM5HudQuad();
+	}
+
+	if (State->Feedback.IsValid()) State->Feedback->Unbind();
+	for (const TWeakObjectPtr<AActor>& Panel : State->FeaturePanels)
+	{
+		if (Panel.IsValid())
+		{
+			Panel->Destroy();
+		}
 	}
 
 	// The engine-texture demo's keys and its spawned actors leave with the view that drew
@@ -805,8 +833,11 @@ static void PumpCameraPan()
 	// glass — but the world quad placed 16° right of the base heading stays in frame
 	// for the whole session, which a linear pan would sweep away in seconds.
 	FRotator Rotation = PlayerController->GetControlRotation();
-	Rotation.Yaw = GState->bM5Demo
-					   ? GState->CameraPanBaseYaw + 10.0f * float(FMath::Sin(Elapsed * 0.5))
+	// The alpine backdrop has a finite width. Keep both edges outside the viewport.
+	const bool bAlpine = !GState->FeaturePanels.IsEmpty();
+	const float Sweep = bAlpine ? 4.0f : 10.0f;
+	Rotation.Yaw = (GState->bM5Demo || bAlpine)
+					   ? GState->CameraPanBaseYaw + Sweep * float(FMath::Sin(Elapsed * 0.5))
 					   : GState->CameraPanBaseYaw + float(Elapsed) * 12.0f;
 	PlayerController->SetControlRotation(Rotation);
 }
@@ -960,7 +991,7 @@ static void PumpRefHudModel()
 	Model.Ammo = 30 - (RoundsFired % 31);
 	Model.AmmoReserve = 120 - 30 * ((RoundsFired / 31) % 4);
 
-	Model.PlayerName = TEXT("UFNA-01");
+	Model.PlayerName = TEXT("LUMI-01");
 	Model.Objective = FString::Printf(TEXT("HOLD THE LINE // WAVE %02d"), int32(Elapsed / 5.0) % 100);
 
 	// The sparse scoreboard bump. `>` not `!=`, the LastKillfeedBeat rule: time only
@@ -1137,7 +1168,8 @@ static void Toggle(const TCHAR* DocumentVfsPath)
 	// go nowhere, and this file's other two documents have none. The M4 demo binds the SAME
 	// model and drives it through the same pump; bM4Demo is what reduces the pump to the
 	// gameplay-fed fields (spec 9) and arms the OnModelWrite ear.
-	if (FCString::Strcmp(GDocumentVfsPath, GM3DemoVfsPath) == 0 ||
+	if (FCString::Strcmp(GDocumentVfsPath, GFeatureHud) == 0 ||
+		FCString::Strcmp(GDocumentVfsPath, GM3DemoVfsPath) == 0 ||
 		FCString::Strcmp(GDocumentVfsPath, GM4DemoVfsPath) == 0)
 	{
 		GState->bM4Demo = FCString::Strcmp(GDocumentVfsPath, GM4DemoVfsPath) == 0;
@@ -1153,6 +1185,33 @@ static void Toggle(const TCHAR* DocumentVfsPath)
 	{
 		StartTexDemo(View, World);
 	}
+	if (FCString::Strcmp(GDocumentVfsPath, GFeatureExpedition) == 0 && World)
+	{
+		if (AActor* Host = UVaCuusExpedition::Spawn(World, View)) GState->FeaturePanels.Add(Host);
+	}
+	if (FCString::Strcmp(GDocumentVfsPath, GFeatureCamp) == 0 && World)
+	{
+		if (AActor* Hero = VaCuusBasecamp::SpawnHero(World, View)) GState->FeaturePanels.Add(Hero);
+		GState->Feedback = TStrongObjectPtr<UVaCuusFeedback>(NewObject<UVaCuusFeedback>());
+		auto& Reward = GState->Feedback->Cues.Add(FName(TEXT("reward")));
+		Reward.Sound = LoadObject<USoundBase>(nullptr, TEXT("/Engine/EngineSounds/1kSineTonePing.1kSineTonePing"));
+		Reward.Volume = 0.18f;
+		Reward.PulseStrength = 0.25f;
+		Reward.PulseSeconds = 0.12f;
+		if (!GState->Feedback->BindToView(View, World->GetFirstPlayerController()))
+			GState->Feedback->BindToView(View);
+	}
+	if (FCString::Strcmp(GDocumentVfsPath, GFeatureScene) == 0)
+	{
+		if (AActor* Preview = SpawnSceneDemo(World, View))
+		{
+			GState->FeaturePanels.Add(Preview);
+		}
+		else
+		{
+			UE_LOG(LogVaCuus, Warning, TEXT("vacuus.Feature scene: unable to start the preview"));
+		}
+	}
 
 	// The M5 glass demo pans the camera instead of driving a model: the DOCUMENT stays
 	// static (publishes ~zero after the settle) while the SCENE moves — the exact split
@@ -1167,13 +1226,58 @@ static void Toggle(const TCHAR* DocumentVfsPath)
 		GState->CameraPanHandle = FCoreDelegates::OnBeginFrame.AddStatic(&PumpCameraPan);
 	}
 
+	// Register only the lab's own writable keys. Game style sets stay read-only
+	// unless their author explicitly opts parameters into script control.
+	if (FCString::Strcmp(GDocumentVfsPath, GFeatureLab) == 0 || FCString::Strcmp(GDocumentVfsPath, GFeaturePrism) == 0)
+	{
+		struct FEffect
+		{
+			const TCHAR* Name;
+			const TCHAR* Description;
+			const TCHAR* Power;
+			const TCHAR* Color;
+		};
+		static const FEffect Effects[] = {
+			{TEXT("Plasma"), TEXT("Turbulent plasma with a bright moving core."), TEXT("Core intensity."), TEXT("#ff621f")},
+			{TEXT("Holo"), TEXT("Iridescent scanlines for item inspection."), TEXT("Intensity of the hologram."), TEXT("#28edff")},
+			{TEXT("Frost"), TEXT("A crystalline frost pattern growing from the edges."), TEXT("Frost coverage."), TEXT("#61c2ff")},
+			{TEXT("Shield"), TEXT("A pulsing energy shield with impact waves."), TEXT("Impact strength."), TEXT("#9941ff")},
+			{TEXT("Loot"), TEXT("An animated gold frame for rare equipment."), TEXT("Spark and rim intensity."), TEXT("#ffc634")},
+			{TEXT("Liquid"), TEXT("A liquid energy meter with waves and bubbles."), TEXT("Fill level."), TEXT("#32f9a9")},
+			{TEXT("Prism"), TEXT("A moving spectral tint for a captured UI group or scene backdrop."), TEXT("Tint strength."), TEXT("#ffffff")}
+		};
+		auto* StyleSet = NewObject<UVaCuusStyleSet>();
+		for (const FEffect& Effect : Effects)
+		{
+			const FString Asset = FString::Printf(TEXT("/VaCuus/Materials/M_Lab_%s.M_Lab_%s"), Effect.Name, Effect.Name);
+			UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, *Asset);
+			if (!Material)
+			{
+				UE_LOG(LogVaCuus, Warning, TEXT("Material Lab: missing %s. Run the Material Lab authoring script before cooking."), *Asset);
+				continue;
+			}
+			const FString Name = FString(Effect.Name).ToLower();
+			const FString Key = TEXT("lab-") + Name;
+			StyleSet->Materials.Add(Key, Material);
+			FVaCuusMaterialControls& Controls = StyleSet->MaterialControls.Add(Key);
+			Controls.Description = Effect.Description;
+			Controls.PreviewEffect = Name;
+			Controls.PreviewColor = Effect.Color;
+			Controls.Scalars.Add(TEXT("Power"), FString(Effect.Power) + TEXT(" Range 0 to 1."));
+			Controls.Vectors.Add(TEXT("Tint"), TEXT("Linear RGBA tint."));
+		}
+		GState->DemoStyleSet = TStrongObjectPtr<UVaCuusStyleSet>(StyleSet);
+		Subsystem->RegisterStyleSet(StyleSet);
+	}
+
 	// The M5 material demo (Task 5b, the production path end to end): register a style
 	// set over the committed spike materials BEFORE the load below — the snapshot then
 	// drains ahead of the document (FIFO from this one producer), so the document's
 	// `decorator: shader(spike-*)` keys resolve on their very first compile. The
 	// document is otherwise static: after the settle, every publish it makes is the
 	// forced-republish remedy keeping the anim cell's Time-driven material moving.
-	if (FCString::Strcmp(GDocumentVfsPath, GM5MatSpikeVfsPath) == 0)
+	if (FCString::Strcmp(GDocumentVfsPath, GM5MatSpikeVfsPath) == 0 ||
+		FCString::Strcmp(GDocumentVfsPath, GFeatureMaterials) == 0)
 	{
 		static const TPair<const TCHAR*, const TCHAR*> DemoMaterials[] = {
 			{TEXT("spike-translucent"), TEXT("/VaCuus/Spike/M_VaCuusSpike_Translucent.M_VaCuusSpike_Translucent")},
@@ -1184,6 +1288,7 @@ static void Toggle(const TCHAR* DocumentVfsPath)
 			{TEXT("demo-box"), TEXT("/VaCuus/Demo/M_VaCuusDemo_RoundedBox.M_VaCuusDemo_RoundedBox")}};
 
 		UVaCuusStyleSet* StyleSet = NewObject<UVaCuusStyleSet>(GetTransientPackage(), TEXT("VaCuusM5MatDemoStyleSet"));
+		StyleSet->StaticMaterials.Add(TEXT("demo-box"));
 		for (const TPair<const TCHAR*, const TCHAR*>& Pair : DemoMaterials)
 		{
 			if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Pair.Value))
@@ -1250,7 +1355,8 @@ static void Toggle(const TCHAR* DocumentVfsPath)
 	// load below (the StartModelDriver ordering contract), then fed every frame --
 	// the C++ third of the spec 2(h) driver split; refhud_logic.js and the RCSS
 	// keyframes are the other two and need nothing from this side.
-	if (FCString::Strcmp(GDocumentVfsPath, GRefHudVfsPath) == 0)
+	if (FCString::Strcmp(GDocumentVfsPath, GRefHudVfsPath) == 0 ||
+		FCString::Strcmp(GDocumentVfsPath, GRefHudBaselinePath) == 0)
 	{
 		GState->bRefHud = true;
 		StartRefHudDriver(View);
@@ -2654,12 +2760,8 @@ static UTexture2D* MakeTexDemoIcon()
 			const float Dx = float(X - Size / 2) + 0.5f;
 			const float Dy = float(Y - Size / 2) + 0.5f;
 			const float R = FMath::Sqrt(Dx * Dx + Dy * Dy);
-			// SHAPE COMES FROM ALPHA, NOT FROM GEOMETRY, and that is the tile's whole
-			// point. RmlUi cannot round an image -- ElementImage builds a plain quad
-			// (ElementImage.cpp:180) -- and `mask-image`, which is RmlUi's own answer,
-			// needs layer capture this replayer does not have (VaCuus-iuv, VaCuus-u0q).
-			// None of that matters here: a rounded portrait is a COVERAGE question, and
-			// coverage is the alpha channel. Write it into the texture, register with an
+			// Use the texture's alpha to avoid an extra mask-image pass here.
+			// Write coverage into the texture, register with an
 			// alpha mode that means it, and the premultiplied composite does the rest --
 			// with no plugin change at all. A render target works the same way; a
 			// SceneCapture that writes coverage into its alpha gets a round portrait.
@@ -2809,8 +2911,8 @@ static void PumpTexDemoModel()
 	GState->TexDemoModel.Withheld = int32(Recorded > Published ? Recorded - Published : 0);
 	GState->TexDemoModel.PortraitLive = GState->bTexDemoPortraitLive;
 	GState->TexDemoModel.PortraitMode = GState->bTexDemoPortraitLive
-		? TEXT("LIVE \u00b7 SceneCapture, every frame")
-		: TEXT("STATIC \u00b7 re-registered, frozen");
+		? TEXT("LIVE / SceneCapture, every frame")
+		: TEXT("STATIC / re-registered, frozen");
 	GState->TexDemoModel.Verdict = GState->bTexDemoPortraitLive
 		? TEXT("portrait is LIVE — the view republishes at engine rate; vacuus.TexDemo.Live 0 to see it stop")
 		: TEXT("portrait is STATIC — only the 1 Hz minimap and this readout publish at all");
@@ -2861,7 +2963,7 @@ static void StartTexDemo(UVaCuusView* View, UWorld* World)
 	if (View->BindModel(GTexDemoModelName, FVaCuusTexDemoModel::StaticStruct()))
 	{
 		GState->TexDemoModel = FVaCuusTexDemoModel();
-		GState->TexDemoModel.PortraitMode = TEXT("LIVE \u00b7 SceneCapture, every frame");
+		GState->TexDemoModel.PortraitMode = TEXT("LIVE / SceneCapture, every frame");
 		GState->TexDemoModel.Verdict = TEXT("settling...");
 		GState->TexDemoLastCaptureSeconds = 0.0;
 		GState->TexDemoLastCountersSeconds = 0.0;
@@ -2873,6 +2975,169 @@ static void StartTexDemo(UVaCuusView* View, UWorld* World)
 			TEXT("vacuus.TexDemo: the counter model could not be bound; the tiles still work, the readout will be empty"));
 	}
 }
+
+// The glass compositor reads the scene, so its backdrop must be drawn before Slate.
+// Keep these quads separate from the independently toggled WorldDemo.
+static void PlaceFeaturePanels(TWeakObjectPtr<UVaCuusView> Owner, bool bTerminal)
+{
+	if (!GState || !Owner.IsValid() || GState->View.Get() != Owner.Get())
+	{
+		return;
+	}
+	UWorld* World = GState->InputWorld.Get();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!PC)
+	{
+		return;
+	}
+
+	FVector Eye;
+	FRotator Facing;
+	PC->GetPlayerViewPoint(Eye, Facing);
+	auto Place = [&](const TCHAR* Path, FIntPoint Size, FVector Offset, double Yaw, double Scale)
+	{
+		AActor* Actor = World->SpawnActor<AActor>();
+		if (!Actor)
+		{
+			UE_LOG(LogVaCuus, Error, TEXT("vacuus.Feature: could not place %s"), Path);
+			return;
+		}
+		GState->FeaturePanels.Add(Actor);
+		UVaCuusWorldComponent* Panel = NewObject<UVaCuusWorldComponent>(Actor);
+		Panel->DrawSize = Size;
+		Panel->DocumentPath = Path;
+		Panel->bAutoLoadDocument = true;
+		Panel->bAfterTonemap = true;
+		Actor->SetRootComponent(Panel);
+		Actor->SetActorLocationAndRotation(Eye + Facing.RotateVector(Offset),
+			Facing.Quaternion() * FRotator(0, 180 + Yaw, 0).Quaternion());
+		Panel->SetWorldScale3D(FVector(Scale));
+		Panel->RegisterComponent();
+	};
+	// Keep the alpine backdrop in front of the floor in the default level.
+	// The departures board, on the other hand, needs room for its foreground quad.
+	const double Distance = bTerminal ? 500.0 : 90.0;
+	Place(bTerminal ? TEXT("Features/landscape.rml") : TEXT("Features/alpine.rml"),
+		FIntPoint(1600, 900), FVector(Distance, 0, 0), 0,
+		(GState->CameraPanHandle.IsValid() ? 1.05 : 0.86) * (Distance / 500.0));
+	if (bTerminal)
+	{
+		Place(TEXT("Features/terminal.rml"), FIntPoint(1080, 760), FVector(220, 32, 0), 24, 0.235);
+	}
+}
+
+static void ToggleFeature(const TCHAR* Document)
+{
+	Toggle(Document);
+	if (GState && GState->Widget.IsValid() && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication& Slate = FSlateApplication::Get();
+		Slate.SetUserFocus(Slate.GetUserIndexForKeyboard(), GState->Widget, EFocusCause::SetDirectly);
+	}
+}
+
+#if VACUUS_EXPEDITION_BOOT
+#if defined(PLATFORM_WASM) && PLATFORM_WASM
+// The engine can present Entry before QuickJS has mounted the menu. A successful
+// document load alone also covers an interrupted script and the inline fallback.
+static void WaitForExpeditionMenu()
+{
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+		[Start = FPlatformTime::Seconds(), bRetried = false](float) mutable
+		{
+			UVaCuusView* View = GState ? GState->View.Get() : nullptr;
+			if (!View || FCString::Strcmp(GDocumentVfsPath, GFeatureExpedition) != 0) return false;
+			if (GState->bAnyDocumentShown && View->GetFramesPublished() > 0 &&
+				View->GetSnapshot().InteractiveRects.Num() >= 3)
+			{
+				if (!FWasmPageBridge::IsReady()) return true;
+				FWasmPageBridge::DispatchEvent("ue-game-ready");
+				return false;
+			}
+			const double Elapsed = FPlatformTime::Seconds() - Start;
+			if (!bRetried && Elapsed >= 6.0)
+			{
+				bRetried = true;
+				View->LoadDocument(GFeatureExpedition);
+			}
+			return Elapsed < 24.0;
+		}));
+}
+#endif
+
+// The dedicated Shipping build has no -ExecCmds. Wait for the first game viewport.
+static FDelegateHandle GExpeditionLaunchHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddLambda(
+	[](UWorld* World)
+	{
+		if (!World || !World->IsGameWorld()) return;
+		FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(GExpeditionLaunchHandle);
+#if defined(PLATFORM_WASM) && PLATFORM_WASM
+		// In this standalone sample a cold Wasm mount can exceed the normal
+		// 50 ms deadline. The watchdog remains enabled, including for microtasks.
+		if (IConsoleVariable* Watchdog = IConsoleManager::Get().FindConsoleVariable(TEXT("vacuus.Js.WatchdogMs")))
+		{
+			Watchdog->Set(1500, ECVF_SetByGameSetting);
+		}
+#endif
+		ToggleFeature(GFeatureExpedition);
+#if defined(PLATFORM_WASM) && PLATFORM_WASM
+		WaitForExpeditionMenu();
+#endif
+	});
+#endif
+
+static FAutoConsoleCommand GFeatureCommand(
+	TEXT("vacuus.Feature"),
+	TEXT("Toggle a feature scene: hud, input, world, glass, materials, lab, prism, vectors, scene, radio, trail, ops, camp, expedition."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		static const TPair<const TCHAR*, const TCHAR*> Scenes[] = {
+			{TEXT("hud"), GFeatureHud},
+			{TEXT("input"), TEXT("Features/input.rml")},
+			{TEXT("world"), TEXT("Features/world.rml")},
+			{TEXT("glass"), TEXT("Features/glass.rml")},
+			{TEXT("materials"), GFeatureMaterials},
+			{TEXT("lab"), GFeatureLab},
+			{TEXT("prism"), GFeaturePrism},
+			{TEXT("vectors"), TEXT("Features/vectors.rml")},
+			{TEXT("scene"), GFeatureScene},
+			{TEXT("radio"), TEXT("RadioLog/radio.rml")},
+			{TEXT("trail"), TEXT("TrailConsole/trail.rml")},
+			{TEXT("camp"), GFeatureCamp},
+			{TEXT("expedition"), GFeatureExpedition},
+			{TEXT("ops"), TEXT("SummitOps/ops.rml")}
+		};
+		for (const auto& Scene : Scenes)
+		{
+			if (Args.Num() != 1 || !Args[0].Equals(Scene.Key, ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
+			ToggleFeature(Scene.Value);
+			const bool bWorld = Args[0].Equals(TEXT("world"), ESearchCase::IgnoreCase);
+			if (GState && (bWorld || Scene.Value == GFeaturePrism || Args[0].Equals(TEXT("glass"), ESearchCase::IgnoreCase)))
+			{
+				// Wait for the game camera. A switch during startup invalidates the request.
+				ScheduleAfter(0.5f, [Owner = GState->View, bWorld] { PlaceFeaturePanels(Owner, bWorld); });
+			}
+			return;
+		}
+		UE_LOG(LogVaCuus, Warning, TEXT("Usage: vacuus.Feature hud|input|world|glass|materials|lab|prism|vectors|scene|radio|trail|ops|camp|expedition"));
+	}));
+
+static FAutoConsoleCommand GNorthboundCommand(
+	TEXT("vacuus.Northbound"),
+	TEXT("Toggle the Northbound expedition. Add 'auto' to loop the playable showcase."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		Toggle(Args.Num() > 0 && Args[0].Equals(TEXT("auto"), ESearchCase::IgnoreCase)
+			? TEXT("Northbound/showcase.rml") : TEXT("Northbound/northbound.rml"));
+		if (GState && GState->Widget.IsValid() && FSlateApplication::IsInitialized())
+		{
+			FSlateApplication& Slate = FSlateApplication::Get();
+			Slate.SetUserFocus(Slate.GetUserIndexForKeyboard(), GState->Widget, EFocusCause::SetDirectly);
+		}
+	}));
 
 static FAutoConsoleCommand GVectorDemoCommand(
 	TEXT("vacuus.VectorDemo"),
@@ -2953,8 +3218,10 @@ static FAutoConsoleCommand GRefHudCommand(
 	TEXT("scoreboard panels over two independent data arrays (sparse C++ stat bumps), 64 rAF minimap blips writing one ")
 	TEXT("transform each, a 52-row killfeed (12 live + 40 clipped history) with JS churn, a 24-slot timer-driven damage ")
 	TEXT("pool, 18 keyframe-animated buffs, plate/ammo/objective via UpdateModel. Shares every vacuus.M1HUD.* ")
-	TEXT("sub-command; vacuus.RefHud.Count logs the node count."),
-	FConsoleCommandDelegate::CreateLambda([] { Toggle(GRefHudVfsPath); }));
+	TEXT("sub-command. vacuus.RefHud.Count logs the node count. Use vacuus.RefHud baseline for the August 2026 workload."),
+	FConsoleCommandWithArgsDelegate::CreateLambda(
+		[](const TArray<FString>& Args)
+		{ Toggle(Args.Num() > 0 && Args[0] == TEXT("baseline") ? GRefHudBaselinePath : GRefHudVfsPath); }));
 
 /**
  * vacuus.RefHud.Count [delaySeconds]: the Exp-REF-COUNT field door -- see
@@ -2999,7 +3266,7 @@ static FDelegateHandle GRefHudLaunchFlagHandle = FCoreUObjectDelegates::PostLoad
 			return;
 		}
 		FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(GRefHudLaunchFlagHandle);
-		Toggle(GRefHudVfsPath);
+		Toggle(FParse::Param(FCommandLine::Get(), TEXT("VaCuusRefHudBaseline")) ? GRefHudBaselinePath : GRefHudVfsPath);
 		ScheduleAfter(8.0f,
 			[]
 			{
@@ -3098,8 +3365,15 @@ static FAutoConsoleCommand GM5GlassCommand(
 	TEXT("Toggle the M5 glass demo (DevUI/m5_glass.rml): a static document with a rounded and a square ")
 	TEXT("backdrop-filter:blur(16px) panel plus a blur-free control panel, over a slowly panning camera — the ")
 	TEXT("document idles while the blurred scene behind the panels keeps moving (composite-time glass, spec §2(a)). ")
-	TEXT("Shares every vacuus.M1HUD.* sub-command."),
-	FConsoleCommandDelegate::CreateLambda([] { Toggle(GM5GlassVfsPath); }));
+	TEXT("Shares every vacuus.M1HUD.* sub-command. Add alpine for a moving mountain backdrop."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		Toggle(GM5GlassVfsPath);
+		if (GState && Args.Num() == 1 && Args[0].Equals(TEXT("alpine"), ESearchCase::IgnoreCase))
+		{
+			ScheduleAfter(0.5f, [Owner = GState->View] { PlaceFeaturePanels(Owner, false); });
+		}
+	}));
 
 /** Second screenshot beat for headless glass runs: AutoShot covers the first, this schedules the rest. */
 static void M5GlassShot(const TArray<FString>& Args)

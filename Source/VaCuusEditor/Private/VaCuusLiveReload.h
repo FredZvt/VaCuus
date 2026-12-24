@@ -1,4 +1,4 @@
-// Copyright 2026 Vladimir Alyamkin. All Rights Reserved.
+// Copyright 2026 Vladimir Alyamkin. SPDX-License-Identifier: MIT
 
 #pragma once
 
@@ -175,7 +175,7 @@ public:
 	 * VaCuusSubsystem.cpp, bead VaCuus-akj.6.18 -- so the callers left are the watcher's
 	 * flush and the tests.)
 	 */
-	static int32 ReloadAllLiveViews(const TCHAR* Reason);
+	static int32 ReloadAllLiveViews(const TCHAR* Reason, bool bStylesOnly = false);
 
 	/**
 	 * The Content/DevUI of a SECOND working tree of this plugin, if the git config at

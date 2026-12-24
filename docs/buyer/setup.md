@@ -7,9 +7,9 @@ cook-inclusion rule before your first packaged build.
 
 ## 0. What is in the box — read this before you install
 
-There are two ways this plugin arrives, and they install into **different places**:
+The [MIT license](https://github.com/ufna/VaCuus/blob/master/LICENSE.md) covers the GitHub release, including commercial games. Keep the copyright and permission notice in your distribution and include the applicable [third-party notices](https://github.com/ufna/VaCuus/blob/master/THIRD-PARTY-NOTICES.md). Fab downloads follow the store terms.
 
-**From [Fab](https://fab.com/s/6571fd1716eb) — the normal way.** Epic builds the binaries
+**From [Fab](https://fab.com/s/6571fd1716eb) via the Epic Games Launcher.** Epic builds the binaries
 for a code plugin itself, and the launcher installs the result **into the engine, not into
 your project**. Nothing compiles on your machine, so a **Blueprint-only project works**:
 enable the plugin (step 2 below) and that is the whole install. The full source is in the
@@ -22,12 +22,13 @@ are Epic's build of that source for your engine version.
 repository. This route goes into `<Project>/Plugins/VaCuus` and **does** compile on your
 machine, so it needs a C++ project:
 
-> If you are reading this inside such an archive, check that you took the right one before
-> you install: the archive is named for the engine it was built on
-> (`VaCuus-<version>-UE5.6.zip`, `-UE5.7.zip`, `-UE5.8.zip`), and the stamp is per
-> package, not per plugin — a 5.6 package on a 5.8 engine loads with a warning even though
-> the source is identical (the engine note further down this section). Releases is the only
-> place these archives are published; the same page carries `SHA256SUMS.txt`.
+> Download the ZIP for your engine, such as `VaCuus-2.5.0-UE5.9.zip`.
+> Each archive contains one `VaCuus/` directory. Check it against
+> `SHA256SUMS.txt` on the same release page.
+
+The [desktop preview](preview.md) and [CommonUI companion](common-ui.md)
+are separate downloads. Both are optional. The engine ZIP already contains the
+[Radio Log and Northbound samples](game-components.md).
 
 > A Blueprint-only project has no build target and no toolchain, so nothing compiles the
 > four runtime modules and the plugin cannot load. Converting is a two-minute job and
@@ -47,13 +48,15 @@ neither of which the engine tells you about:
   packages: `bEnabledByDefault` is cleared and `bInstalled` is set to true
   (`BuildPluginCommand.Automation.cs:434-445`). So step 2 below is not optional
   housekeeping — without it the plugin sits in your `Plugins/` folder doing nothing.
-- **It is stamped with an engine version.** The same rewrite writes `EngineVersion` from
-  the engine that built the package. A different engine version will warn on load; that is
-  a compatibility marker, not a hard block.
+- **It is stamped with an engine version.** The [2.5.0 release](https://github.com/ufna/VaCuus/releases/tag/v2.5.0)
+  ships separate source ZIPs for UE 5.6, 5.7, 5.8 and 5.9. Each uses the same plugin
+  source with a matching `EngineVersion` in the descriptor. The release notes and
+  `PACKAGE-MANIFEST.txt` describe how each archive was produced.
+  UE 5.9 includes the [Material Lab](material-lab.md) graphs. For UE 5.6–5.8,
+  [generate the seven samples](material-lab.md#generate-the-samples) with the
+  included Python script if you want to run the Lab. Your own materials work without this step.
 
-  **Which engines this plugin supports: 5.6, 5.7 and 5.8.** One source tree serves all
-  three — built (editor and packaged-game targets) and tested, on Linux. The plugin
-  itself needed no changes for 5.7; a project created on an older engine may need its
+  A project created on an older engine may need its
   `Target.cs` brought to the engine's current defaults
   (`DefaultBuildSettings = BuildSettingsVersion.V6;
   IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_7;`) — that is a project-side
@@ -82,7 +85,7 @@ neither of which the engine tells you about:
        "Name": "VaCuus",
        "Enabled": true,
        "MarketplaceURL": "https://fab.com/s/6571fd1716eb",
-       "SupportedTargetPlatforms": ["Win64", "Mac", "Linux", "Android", "IOS"]
+       "SupportedTargetPlatforms": ["Win64", "Mac", "Linux", "Android", "IOS", "Wasm"]
      }
    ]
    ```
@@ -95,10 +98,10 @@ neither of which the engine tells you about:
    appears. `Automation RunTests VaCuus` runs the full shipped suite (test source
    ships on purpose, with its fixtures).
 
-### Platforms — and what refusal looks like
+### Platforms and what refusal looks like
 
-`VaCuus.uplugin` declares `"SupportedTargetPlatforms": ["Win64", "Mac", "Linux",
-"Android", "IOS"]`.
+The current source version of `VaCuus.uplugin` declares `"SupportedTargetPlatforms": ["Win64", "Mac", "Linux",
+"Android", "IOS", "Wasm"]`.
 
 **Android and iOS are supported.** Android: the arm64 Vulkan (ES3_1) pipeline compiles,
 cooks, packages, boots and renders (first proven 2026-08-11; the NDK r27c header fix it
@@ -150,6 +153,75 @@ actually see:
   targets, so the editor loads the plugin normally on Win64/Mac/Linux and only *game*
   targets for other platforms refuse.
 
+### WebGPU on UE 5.9
+
+[Play Northbound Expedition in your browser](https://vacuus.ufna.dev/play/).
+Open **Crew** and drag the scouts or use the arrows to rotate the 3D preview.
+The game runs locally on your GPU. Use a desktop or mobile browser with WebGPU enabled. On a phone, turn the crew by swiping and tap **Boost** on the crossing.
+
+Use a C++ game with the UE 5.9 archive from VaCuus 2.4.0 or later. If your project lists VaCuus explicitly, refresh its platform
+list as shown above. Engines without the Wasm platform can warn about an
+unknown target when reading the source descriptor.
+
+To try [Northbound Expedition](expedition.md) in a browser, start with a
+blank test project. Set the following in the project's
+`Platforms/Wasm/Config/WasmEngine.ini`. The command opens the sample on load.
+
+```ini
+[/Script/EngineSettings.GameMapsSettings]
+GameDefaultMap=/Engine/Maps/Entry
+
+[/Script/WasmTargetPlatform.WasmTargetSettings]
+PageTitle=VaCuus / Northbound Expedition
+PageArgs=-TaskGraphUseDynamicThreadCreation=1 -oversubscriptionratio=1.25 -NoLogThread -ExecCmds="vacuus.Feature expedition"
+```
+
+On Linux, set `WASM_EMSDK_ROOT` to the activated SDK directory (tested with
+Emscripten 6.0.10), `PROJECT` to the absolute path of your `.uproject` and
+`OUT` to an empty output directory. From the engine root run
+
+```sh
+Engine/Build/BatchFiles/RunUAT.sh BuildCookRun -project="$PROJECT" -platform=Wasm \
+  -clientconfig=Development -build -cook -map=/Engine/Maps/Entry -stage -pak \
+  -iostore -package -archive -archivedirectory="$OUT" -unattended -utf8output \
+  -AdditionalCookerOptions="-Package=/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly+/Engine/EngineSounds/1kSineTonePing"
+```
+
+Expedition loads its vertex color material and sound by path. Keep both in
+the cook. Without the material the demo falls back to three still images.
+
+Run the generated `play-*.sh` or `Play_*.bat` with Python available. The
+local server supplies the cross-origin isolation headers required for threads.
+Use a browser with WebGPU enabled. Click **Enter camp**, select a destination
+on the map, return to **Crew** and launch. Press Space to boost.
+
+To repeat the browser check, install Python Playwright, set `PROBE_CHROME` to
+the browser executable and run `python3 Tools/wasm_check.py "$UE_ROOT" "$OUT"`
+from the plugin source. Set `UE_ROOT` to the directory containing `Engine/`.
+On Linux the tested Chromium setup used `PROBE_CHROME_FEATURES=Vulkan` and
+`PROBE_CHROME_ARGS=--use-angle=vulkan`. Inspect the captures for both Forward
+and Deferred under `$OUT/checks`.
+
+Keep this Development build local. The public demo uses a separate Shipping
+target. The public build includes BC and ASTC textures and adapts to portrait and landscape. The Development command above cooks BC only. See the [publishing guide](../../Tools/Expedition/Web.md) to add ASTC. Verify the browser and GPU on your target devices. Wasm provides no Unreal IME composition interface in this build.
+
+### Northbound demo commands
+
+Run one command at a time in a game viewport. Repeat it to close the demo.
+Use 1920 × 1080 for the full comparison layouts. For a clear view of the
+mountains in the alpine variants, use an empty level such as `/Engine/Maps/Entry`.
+Omit `alpine` to see the current level behind those panels.
+
+| Command | What to try |
+| --- | --- |
+| `vacuus.RefHud` | Watch two teams of 24, animated cooldowns and moving radar blips. Check the [timings](perf-guide.md#northbound-hud). |
+| `vacuus.M2Demo` | Tab between squads, type a callsign and scroll the kit. The inspection area passes clicks to the game. |
+| `vacuus.M5World alpine` | Click **Use round** on the angled world panel. The game updates the displayed count. |
+| `vacuus.M5Glass alpine` | Compare blurred lenses with the clear control as the camera moves. |
+| `vacuus.M5Deco` | Compare the six gear tiles. Toggle off and run `vacuus.M5Deco plain` for the flat version. |
+| `vacuus.M5MatSpike` | Compare material blending, animated power and nine-slice corners at different sizes. |
+| `vacuus.VectorDemo` | Inspect the achievement crest, inline SVG, SVG decorator and Lottie animation. |
+
 ## 2. First document
 
 UI files live as loose files during development. The VFS resolves relative paths
@@ -169,11 +241,24 @@ Make `Content/DevUI/MyHud/myhud.rml` + `.rcss` in your project, link
   Drop it into any UMG tree and set its `Document` to `MyHud/myhud.rml`
   (`bAutoLoadDocument` loads it when the widget is built).
 - **`UVaCuusWorldComponent`** — "VaCuus World Panel", `VaCuusWorldComponent.h`. A `DrawSize`
-  pixel panel on a quad in the world; same `Document` / `bAutoLoadDocument` properties.
+  pixel panel on a quad in the world with the same `Document` and `bAutoLoadDocument` properties.
+  See [world panels after tonemapping](world-tonemap.md) for depth-tested UI that bypasses scene exposure.
 
 Either way you get a `UVaCuusView*` from `GetView()`, and that is what you feed and drive:
 `LoadDocument`, `Close`, the data-model bindings, the input and status surface. **Bind data
 models BEFORE LoadDocument** (gotchas.md #9).
+
+### Set the first values before loading
+
+In VaCuus 2.4.1 and later, bind the model, call `UpdateModel`, then call
+`LoadDocument` or `LoadDocumentFromMemory` in the same game tick. A full
+`ReloadDocument` works the same way. Each load publishes pending fields before
+queuing the request, so the first evaluation can already read an array you just populated.
+Ordinary updates still publish on the next UI pulse.
+
+Each model supplies its latest published values when the UI thread handles the load.
+Two queued documents can therefore see the same newer values. See
+[queued loads and array bindings](gotchas.md#data-binding-and-js) if each screen needs different data.
 
 ### Binding and input rules — read these before your first model
 
@@ -293,6 +378,10 @@ sink that is not part of the supported surface. Call it only when you are supply
 `IVaCuusDocumentHost` (`VaCuusDocumentHost.h`) — a headless, offscreen or test view. That is
 supported and needs nothing linked: the interface is pure virtual. To put pixels on screen,
 use one of the two host classes above.
+
+### CommonUI screen stacks
+
+For a menu that already uses `UCommonActivatableWidgetStack`, install the [optional CommonUI integration](common-ui.md). Push an RML screen, open a native dialog over it and let Back return to the same document. The companion controls focus and input while a screen is covered.
 
 ### Stacking views: when `UVaCuusWidget` is not enough
 
